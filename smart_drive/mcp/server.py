@@ -1014,7 +1014,7 @@ class SmartDriveMCPServer:
                 "next_offset": None,
             }
 
-        db = DatabaseManager(db_path)
+        db = DatabaseManager(db_path, read_only=True)
         engine = SearchEngine(db)
         try:
             result = engine.search(params)

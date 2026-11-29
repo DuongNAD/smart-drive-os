@@ -114,10 +114,19 @@ SCHEMA_VERSION = "2"
 
 
 class DatabaseManager:
-    """Manages SQLite database connection lifecycle and schema setup."""
+    """Manages SQLite database connection lifecycle and schema setup.
 
-    def __init__(self, db_path: str) -> None:
+    A writer (the default) works in WAL mode and, when it closes, checkpoints and switches the file
+    back to the rollback journal, so the drive is left holding `index.db` alone. A reader
+    (`read_only=True`, for search) opens the file with `mode=ro` and changes no journal setting, so
+    it writes nothing. Both halves matter on macOS: Apple's system SQLite keeps WAL files after the
+    last connection closes, and a WAL reader writes its read marks into `index.db-shm`, so a search
+    would otherwise rewrite a file on the drive.
+    """
+
+    def __init__(self, db_path: str, read_only: bool = False) -> None:
         self.db_path = os.path.abspath(db_path)
+        self.read_only = read_only
         self._connection: Optional[sqlite3.Connection] = None
 
     def _ensure_dir(self) -> None:
@@ -127,6 +136,13 @@ class DatabaseManager:
 
     def get_connection(self) -> sqlite3.Connection:
         """Returns active SQLite connection with optimized PRAGMAs."""
+        if self._connection is None and self.read_only:
+            con = sqlite3.connect(f"{Path(self.db_path).as_uri()}?mode=ro", timeout=30.0, uri=True)
+            con.row_factory = sqlite3.Row
+            # Connection-local settings only: none of these writes to the file.
+            con.execute("PRAGMA cache_size = -64000;")
+            con.execute("PRAGMA temp_store = MEMORY;")
+            self._connection = con
         if self._connection is None:
             self._ensure_dir()
             con = sqlite3.connect(self.db_path, timeout=30.0)
@@ -169,8 +185,16 @@ class DatabaseManager:
         con.commit()
 
     def close(self) -> None:
-        """Closes the underlying database connection."""
+        """Closes the underlying database connection; a writer first folds the WAL back into the file."""
         if self._connection is not None:
+            if not self.read_only:
+                try:
+                    self._connection.commit()
+                    self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                    # Stays "wal" while another connection holds the file; the last writer switches it.
+                    self._connection.execute("PRAGMA journal_mode = DELETE;")
+                except sqlite3.Error:
+                    pass
             try:
                 self._connection.close()
             except sqlite3.Error:

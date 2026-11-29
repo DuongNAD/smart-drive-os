@@ -46,7 +46,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: Database file not found at '{db_path}'. Please run 'index' first.\n")
         return 1
 
-    db = DatabaseManager(db_path)
+    db = DatabaseManager(db_path, read_only=True)
     engine = SearchEngine(db)
 
     raw_query = getattr(args, "query", "") or ""
