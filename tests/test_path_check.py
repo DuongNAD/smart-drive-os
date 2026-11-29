@@ -150,9 +150,13 @@ class TestWhenTheCommandDoesNotExist(_PathCase):
         self.assertNotIn("Add this", result["text"])
 
     def test_an_installed_package_without_its_script_is_told_to_reinstall(self) -> None:
-        text = self.run_check(path_dirs="/usr/bin", installed=True)["text"]
+        # Installed from an index, not run from a checkout: the command names the distribution. Without
+        # the patch the test ran from this repository and passed only when its folder happened to be
+        # called smart-drive-os (it failed from a checkout named smart_drive_os).
+        with patch(f"{MODULE}._source_checkout", return_value=None):
+            text = self.run_check(path_dirs="/usr/bin", installed=True)["text"]
         self.assertIn("--force-reinstall", text)
-        self.assertIn(DIST_NAME, text)
+        self.assertIn(f"--force-reinstall --no-deps {DIST_NAME}", text)
 
     def test_the_universal_fallback_is_only_promised_once_installed(self) -> None:
         self.assertIn("Fallback that needs no PATH setup", self.run_check(installed=True)["text"])
