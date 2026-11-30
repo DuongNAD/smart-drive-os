@@ -10,6 +10,7 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 ### Fixed
 
 - `status` / `sentinel` / `ssd_status`: a linked worktree made on another system no longer shows the branch `error`. Its `.git` file names that system's path (`gitdir: D:/repo/.git/worktrees/<name>` on a drive mounted as `/Volumes/<name>` on macOS), so git could not open it. The git check now maps the recorded path onto the mounted drive, accepts the mapping only when the worktree's back link names the same folder, and reads it with `--git-dir` / `--work-tree`; nothing in the worktree or the repository is rewritten, so it stays valid for the system that made it. `tests/test_sentinel.py` covers the mapping and a `.git` file that points at another worktree.
+- `status` / `sentinel` / `ssd_status`: a repository checked out on Windows no longer counts every file as uncommitted on macOS or Linux. Git for Windows writes CRLF copies of files committed with LF, and git elsewhere listed each of them as modified (871 of 873 entries in one repository on the test drive). The git check now runs `git status` with `core.autocrlf=input`, which compares the working file with its CRLF turned into LF, for that read only; real edits still count.
 
 ## [1.5.1] - 2026-11-30
 

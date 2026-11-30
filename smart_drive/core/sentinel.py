@@ -347,6 +347,12 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
     # `git status` refreshes the index it reads and writes it back unless optional locks are off; a health check
     # must leave every repository as it found it (a clone copied to another drive has a stale index)
     git_env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    # The drive moves between systems: a checkout made on Windows (core.autocrlf=true there) holds CRLF files whose
+    # committed form is LF, and git on macOS or Linux would list every one of them as modified. core.autocrlf=input
+    # compares the working file with its CRLF turned into LF, so only real edits count as uncommitted. It applies to
+    # this read only; a file committed with CRLF, and paths that .gitattributes marks -text or eol=..., are compared
+    # as before.
+    line_endings = ("-c", "core.autocrlf=input")
 
     for repo_dir in repos_found:
         rel_repo = os.path.relpath(repo_dir, root).replace("\\", "/")
@@ -356,7 +362,7 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
         location = [f"--git-dir={mapped_git_dir}", f"--work-tree={repo_dir}"] if mapped_git_dir else []
         try:
             res = subprocess.run(
-                ["git", *NO_FSMONITOR, *location, "status", "--porcelain", "-b"],
+                ["git", *NO_FSMONITOR, *line_endings, *location, "status", "--porcelain", "-b"],
                 cwd=repo_dir,
                 capture_output=True,
                 text=True,

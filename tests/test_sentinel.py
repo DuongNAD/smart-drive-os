@@ -275,6 +275,36 @@ class TestSentinelCapacityAndGitPruning(SmartDriveTestCase):
         self.assertEqual(by_path["stray"]["branch"], "error")
         self.assertEqual(by_path["real-wt"]["branch"], "feat/y")
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_crlf_checkout_from_windows_is_not_counted_as_uncommitted(self) -> None:
+        # a checkout made on Windows holds CRLF copies of files committed with LF; only a real edit counts, even when
+        # the repository itself sets core.autocrlf=false
+        root = self.test_dir / "crlf_drive"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+        for name in ("from_windows", "edited"):
+            repo = root / name
+            repo.mkdir(parents=True)
+            subprocess.run([*git, "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "core.autocrlf", "false"], check=True)
+            (repo / "notes.md").write_bytes(b"line one\nline two\n")
+            subprocess.run([*git, "-C", str(repo), "add", "notes.md"], check=True)
+            subprocess.run([*git, "-C", str(repo), "commit", "-q", "-m", "a"], check=True)
+            # check the file out the way Git for Windows does (core.autocrlf=true): CRLF in the working file, and the
+            # size and time of that CRLF file in the index
+            (repo / "notes.md").unlink()
+            subprocess.run(["git", "-c", "core.autocrlf=true", "-C", str(repo), "checkout", "-q", "--", "notes.md"], check=True)
+            self.assertEqual((repo / "notes.md").read_bytes(), b"line one\r\nline two\r\n")
+            # the drive then reaches another system: the file times no longer match the index
+            os.utime(repo / "notes.md", (1_000_000_000, 1_000_000_000))
+        (root / "edited" / "notes.md").write_bytes(b"line one\r\nline 2\r\n")
+
+        res = check_git_repositories(str(root), max_depth=4)
+        by_path = {d["path"]: d for d in res["details"]}
+        self.assertFalse(by_path["from_windows"]["is_dirty"])
+        self.assertEqual(by_path["from_windows"]["uncommitted_count"], 0)
+        self.assertTrue(by_path["edited"]["is_dirty"])
+        self.assertEqual(by_path["edited"]["uncommitted_count"], 1)
+
     def test_status_json_includes_capacity(self) -> None:
         from smart_drive.cli.main import main as cli_main
 
