@@ -102,7 +102,7 @@ class TestEveryGitCommandDisablesTheDaemon(unittest.TestCase):
             sentinel.check_git_repositories(str(self.root))
         self.assertEqual(len(run.commands), 1)
         run.assert_every_command_disables_the_daemon(self)
-        self.assertEqual(run.commands[0][3:], ["status", "--porcelain", "-b"])
+        self.assertEqual(run.commands[0][3:], ["-c", "core.autocrlf=input", "status", "--porcelain", "-b"])
 
 
 class TestNoGitCommandSkipsTheFlag(unittest.TestCase):
