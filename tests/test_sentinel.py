@@ -236,8 +236,15 @@ class TestSentinelCapacityAndGitPruning(SmartDriveTestCase):
         foreign = "/Volumes/OTHER" if os.name == "nt" else "D:"
         dot_git = wt / ".git"
         back_link = repo / ".git" / "worktrees" / "feature-wt" / "gitdir"
-        dot_git.write_bytes(f"gitdir: {foreign}/projects/main_repo/.git/worktrees/feature-wt\n".encode())
-        back_link.write_bytes(f"{foreign}/wt/feature-wt/.git\n".encode())
+        # Git for Windows marks a worktree's `.git` file hidden, and opening a hidden file with "w" fails there with
+        # PermissionError; "r+b" opens the existing file, so rewrite it in place
+        for path, text in (
+            (dot_git, f"gitdir: {foreign}/projects/main_repo/.git/worktrees/feature-wt\n"),
+            (back_link, f"{foreign}/wt/feature-wt/.git\n"),
+        ):
+            with open(path, "r+b") as handle:
+                handle.write(text.encode())
+                handle.truncate()
         before = (dot_git.read_bytes(), back_link.read_bytes())
 
         res = check_git_repositories(str(root), max_depth=4)
