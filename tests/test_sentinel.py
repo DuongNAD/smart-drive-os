@@ -305,6 +305,41 @@ class TestSentinelCapacityAndGitPruning(SmartDriveTestCase):
         self.assertTrue(by_path["edited"]["is_dirty"])
         self.assertEqual(by_path["edited"]["uncommitted_count"], 1)
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_untracked_appledouble_files_are_not_uncommitted_work(self) -> None:
+        # macOS leaves `._name` beside files on exFAT and Finder a .DS_Store; they are counted apart, while a real
+        # untracked file, and a tracked file whose name starts with "._", still count
+        root = self.test_dir / "appledouble_drive"
+        repo = root / "repo"
+        repo.mkdir(parents=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+        subprocess.run([*git, "init", "-q", str(repo)], check=True)
+        (repo / "a.txt").write_text("a\n", encoding="utf-8")
+        (repo / "._kept").write_text("tracked\n", encoding="utf-8")
+        subprocess.run([*git, "-C", str(repo), "add", "a.txt", "._kept"], check=True)
+        subprocess.run([*git, "-C", str(repo), "commit", "-q", "-m", "a"], check=True)
+        (repo / "sub").mkdir()
+        (repo / "sub" / "b.txt").write_text("b\n", encoding="utf-8")
+        subprocess.run([*git, "-C", str(repo), "add", "sub/b.txt"], check=True)
+        subprocess.run([*git, "-C", str(repo), "commit", "-q", "-m", "b"], check=True)
+
+        (repo / "._a.txt").write_bytes(b"\x00\x05\x16\x07")
+        (repo / "sub" / "._b.txt").write_bytes(b"\x00\x05\x16\x07")
+        (repo / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+        res = check_git_repositories(str(root), max_depth=4)
+        detail = {d["path"]: d for d in res["details"]}["repo"]
+        self.assertFalse(detail["is_dirty"])
+        self.assertEqual(detail["uncommitted_count"], 0)
+        self.assertEqual(detail["os_metadata_untracked"], 3)
+        self.assertEqual(res["clean_repos"], 1)
+
+        (repo / "notes.txt").write_text("real\n", encoding="utf-8")
+        (repo / "._kept").write_text("edited\n", encoding="utf-8")
+        detail = {d["path"]: d for d in check_git_repositories(str(root), max_depth=4)["details"]}["repo"]
+        self.assertTrue(detail["is_dirty"])
+        self.assertEqual(detail["uncommitted_count"], 2)
+        self.assertEqual(detail["os_metadata_untracked"], 3)
+
     def test_status_json_includes_capacity(self) -> None:
         from smart_drive.cli.main import main as cli_main
 

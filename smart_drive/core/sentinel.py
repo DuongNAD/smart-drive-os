@@ -312,6 +312,19 @@ def _foreign_worktree_git_dir(repo_dir: str, root: str) -> Optional[str]:
     return None
 
 
+def _is_untracked_os_metadata(entry: str) -> bool:
+    """True for a `git status --porcelain` line of an untracked AppleDouble `._*` file or a `.DS_Store`."""
+    if not entry.startswith("?? "):
+        return False
+    path = entry[3:].strip()
+    if len(path) >= 2 and path[0] == path[-1] == '"':
+        path = path[1:-1]
+    if path.endswith("/"):
+        return False
+    name = path.rsplit("/", 1)[-1]
+    return name.startswith("._") or name.lower() == ".ds_store"
+
+
 def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
     """Inspects git repositories across the drive up to max_depth."""
     repos_found: List[str] = []
@@ -387,7 +400,11 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
                     if m_behind:
                         behind = int(m_behind.group(1))
 
-                uncommitted_changes = lines[1:] if len(lines) > 1 else []
+                entries = lines[1:] if len(lines) > 1 else []
+                # macOS writes an AppleDouble `._name` beside every file it touches on exFAT, and Finder a
+                # .DS_Store; untracked, they are drive junk (`smart-drive clean`), not uncommitted work
+                os_metadata = [e for e in entries if _is_untracked_os_metadata(e)]
+                uncommitted_changes = [e for e in entries if not _is_untracked_os_metadata(e)]
                 is_dirty = len(uncommitted_changes) > 0
 
                 if is_dirty:
@@ -402,6 +419,7 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
                     "branch": branch,
                     "is_dirty": is_dirty,
                     "uncommitted_count": len(uncommitted_changes),
+                    "os_metadata_untracked": len(os_metadata),
                     "ahead": ahead,
                     "behind": behind,
                 })
@@ -411,6 +429,7 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
                     "branch": "error",
                     "is_dirty": False,
                     "uncommitted_count": 0,
+                    "os_metadata_untracked": 0,
                     "ahead": 0,
                     "behind": 0,
                 })
@@ -420,6 +439,7 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
                 "branch": "error",
                 "is_dirty": False,
                 "uncommitted_count": 0,
+                "os_metadata_untracked": 0,
                 "ahead": 0,
                 "behind": 0,
             })
