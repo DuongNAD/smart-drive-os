@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-11-30
+
+A search no longer writes to the drive on macOS.
+
 ### Fixed
 
 - `search` / `ssd_search`: a search no longer writes to the drive. On macOS, Python links Apple's system SQLite, which keeps `index.db-wal` and `index.db-shm` after the last connection closes; a search then opened the WAL database and wrote its read marks into `index.db-shm`. Writers now checkpoint and switch `index.db` back to the rollback journal when they close, and search opens it with `DatabaseManager(..., read_only=True)` (`mode=ro`, no journal-mode change). `test_previews_write_nothing` failed on macOS only; `tests/test_index_db_journal.py` checks the journal mode and the bytes on disk on every platform.
@@ -528,7 +532,8 @@ in the same release.
   for `wow! a!b!c`, and "Goodbye!" and the Python-missing error printed without their `!`. Delayed expansion is now off;
   only the line of `SmartDrive.bat` that shows the drive root switches it on.
 
-[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.0...main
+[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.1...main
+[1.5.1]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.4.5...v1.5.0
 [1.4.5]: https://github.com/DuongNAD/smart-drive-os/compare/v1.4.4...v1.4.5
 [1.4.4]: https://github.com/DuongNAD/smart-drive-os/compare/v1.4.3...v1.4.4
