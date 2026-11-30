@@ -16,6 +16,8 @@ import importlib.util
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 from collections import namedtuple
@@ -215,6 +217,56 @@ class TestSentinelCapacityAndGitPruning(SmartDriveTestCase):
         res = check_git_repositories(str(root), max_depth=4)
         paths = [d["path"] for d in res["details"]]
         self.assertEqual(paths, ["real_repo"])
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_worktree_made_on_another_system_reports_its_branch(self) -> None:
+        # a worktree made on the other system records that system's absolute path in `.git` and in the back link;
+        # the sentinel must read its real branch through the copy on this drive and leave both files as they were
+        root = self.test_dir / "foreign_wt_drive"
+        repo = root / "projects" / "main_repo"
+        wt = root / "wt" / "feature-wt"
+        repo.mkdir(parents=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+        subprocess.run([*git, "init", "-q", str(repo)], check=True)
+        (repo / "a.txt").write_text("a\n", encoding="utf-8")
+        subprocess.run([*git, "-C", str(repo), "add", "a.txt"], check=True)
+        subprocess.run([*git, "-C", str(repo), "commit", "-q", "-m", "a"], check=True)
+        subprocess.run([*git, "-C", str(repo), "worktree", "add", "-q", "-b", "feat/x", str(wt)], check=True)
+
+        foreign = "/Volumes/OTHER" if os.name == "nt" else "D:"
+        dot_git = wt / ".git"
+        back_link = repo / ".git" / "worktrees" / "feature-wt" / "gitdir"
+        dot_git.write_bytes(f"gitdir: {foreign}/projects/main_repo/.git/worktrees/feature-wt\n".encode())
+        back_link.write_bytes(f"{foreign}/wt/feature-wt/.git\n".encode())
+        before = (dot_git.read_bytes(), back_link.read_bytes())
+
+        res = check_git_repositories(str(root), max_depth=4)
+        by_path = {d["path"]: d for d in res["details"]}
+        self.assertEqual(by_path["wt/feature-wt"]["branch"], "feat/x")
+        self.assertFalse(by_path["wt/feature-wt"]["is_dirty"])
+        self.assertEqual(by_path["projects/main_repo"]["branch"], "main")
+        self.assertEqual((dot_git.read_bytes(), back_link.read_bytes()), before)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_foreign_gitdir_of_another_worktree_is_not_borrowed(self) -> None:
+        # the back link must name this folder: a `.git` file that points at another worktree's git dir stays "error"
+        root = self.test_dir / "foreign_wt_mismatch"
+        repo = root / "main_repo"
+        repo.mkdir(parents=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+        subprocess.run([*git, "init", "-q", str(repo)], check=True)
+        (repo / "a.txt").write_text("a\n", encoding="utf-8")
+        subprocess.run([*git, "-C", str(repo), "add", "a.txt"], check=True)
+        subprocess.run([*git, "-C", str(repo), "commit", "-q", "-m", "a"], check=True)
+        subprocess.run([*git, "-C", str(repo), "worktree", "add", "-q", "-b", "feat/y", str(root / "real-wt")], check=True)
+        stray = root / "stray"
+        stray.mkdir()
+        (stray / ".git").write_text("gitdir: D:/main_repo/.git/worktrees/real-wt\n", encoding="utf-8")
+
+        res = check_git_repositories(str(root), max_depth=4)
+        by_path = {d["path"]: d for d in res["details"]}
+        self.assertEqual(by_path["stray"]["branch"], "error")
+        self.assertEqual(by_path["real-wt"]["branch"], "feat/y")
 
     def test_status_json_includes_capacity(self) -> None:
         from smart_drive.cli.main import main as cli_main

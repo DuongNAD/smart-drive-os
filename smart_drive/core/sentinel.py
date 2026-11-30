@@ -272,6 +272,46 @@ def check_disk_capacity(
     }
 
 
+def _foreign_worktree_git_dir(repo_dir: str, root: str) -> Optional[str]:
+    """The git dir of a linked worktree whose ``.git`` file names a path of another system, mapped onto ``root``.
+
+    A worktree made on Windows records ``gitdir: D:/repo/.git/worktrees/<name>``; on macOS or Linux the same drive is
+    mounted elsewhere, so git cannot open it and every command fails, although the worktree is intact. The longest
+    tail of that path that exists under ``root`` as a worktree git dir (``HEAD`` and ``commondir``) whose back link
+    names this folder is returned. ``None`` when ``.git`` is not such a file, the recorded path works here, or no
+    mapping fits. Nothing is written: the worktree stays valid for the system that made it.
+    """
+    dot_git = os.path.join(repo_dir, ".git")
+    if not os.path.isfile(dot_git):
+        return None
+    try:
+        with open(dot_git, "r", encoding="utf-8", errors="replace") as handle:
+            line = handle.readline(4096).strip()
+    except OSError:
+        return None
+    if not line.lower().startswith("gitdir:"):
+        return None
+    recorded = line.split(":", 1)[1].strip()
+    if not recorded or os.path.isdir(os.path.join(repo_dir, recorded)):
+        return None
+    parts = [p for p in recorded.replace("\\", "/").split("/") if p]
+    if parts and re.fullmatch(r"[A-Za-z]:", parts[0]):
+        parts = parts[1:]
+    name = os.path.basename(os.path.normpath(repo_dir)).lower()
+    for start in range(len(parts)):
+        candidate = os.path.join(root, *parts[start:])
+        if not (os.path.isfile(os.path.join(candidate, "HEAD")) and os.path.isfile(os.path.join(candidate, "commondir"))):
+            continue
+        try:
+            with open(os.path.join(candidate, "gitdir"), "r", encoding="utf-8", errors="replace") as handle:
+                back = [p for p in handle.readline(4096).strip().replace("\\", "/").split("/") if p]
+        except OSError:
+            continue
+        if len(back) >= 2 and back[-1] == ".git" and back[-2].lower() == name:
+            return candidate
+    return None
+
+
 def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
     """Inspects git repositories across the drive up to max_depth."""
     repos_found: List[str] = []
@@ -310,9 +350,13 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
 
     for repo_dir in repos_found:
         rel_repo = os.path.relpath(repo_dir, root).replace("\\", "/")
+        # a worktree made on another system names its git dir by that system's path; read it through the copy on
+        # this drive instead of reporting the branch as "error"
+        mapped_git_dir = _foreign_worktree_git_dir(repo_dir, root)
+        location = [f"--git-dir={mapped_git_dir}", f"--work-tree={repo_dir}"] if mapped_git_dir else []
         try:
             res = subprocess.run(
-                ["git", *NO_FSMONITOR, "status", "--porcelain", "-b"],
+                ["git", *NO_FSMONITOR, *location, "status", "--porcelain", "-b"],
                 cwd=repo_dir,
                 capture_output=True,
                 text=True,
