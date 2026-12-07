@@ -37,7 +37,7 @@ from smart_drive.core.config import (
 from smart_drive.core.duplicates import DuplicateDetector
 from smart_drive.core.exfat_compat import ExFatEngine
 from smart_drive.core.fsinfo import detect_filesystem, slack_cluster
-from smart_drive.core.junk_detector import JunkDetector
+from smart_drive.core.junk_detector import JunkDetector, junk_type
 from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
 from smart_drive.core.relink import after_moves, relink
 from smart_drive.indexer.db import DatabaseManager
@@ -367,10 +367,12 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "ssd_clean",
         "description": (
-            "Identifies and purges system junk files (.DS_Store, Thumbs.db, temp caches). Enforces mandatory whitelist "
-            "protection. nominal_bytes_reclaimed is what the junk holds and slack_bytes_reclaimed the space it takes on "
-            "the drive, worked out at the drive's real cluster size (cluster_size; cluster_size_source is 'detected', "
-            "or 'assumed' when it could not be read and the 512KB exFAT cluster was used)."
+            "Identifies and purges system junk files (.DS_Store, AppleDouble ._* sidecars, Thumbs.db, temp caches). "
+            "Enforces mandatory whitelist protection. nominal_bytes_reclaimed is what the junk holds and "
+            "slack_bytes_reclaimed the space it takes on the drive, worked out at the drive's real cluster size "
+            "(cluster_size; cluster_size_source is 'detected', or 'assumed' when it could not be read and the 512KB "
+            "exFAT cluster was used). A dry run groups the items by rule: breakdown_by_type counts them and "
+            "slack_bytes_by_type gives the drive space each type frees."
         ),
         "annotations": {
             "readOnlyHint": False,
@@ -1188,14 +1190,18 @@ class SmartDriveMCPServer:
         }
 
         if dry_run:
+            # Grouped by the rule matched: every AppleDouble sidecar under `._*`, not one entry per file name
             breakdown: Dict[str, int] = collections.defaultdict(int)
+            slack_by_type: Dict[str, int] = collections.defaultdict(int)
             sample_preview: List[str] = []
             for item in junk_items:
-                type_name = getattr(item, "name", "") or getattr(item, "description", "other")
+                type_name = junk_type(item)
                 breakdown[type_name] += 1
+                slack_by_type[type_name] += int(getattr(item, "allocated_size", 0) or 0)
                 if len(sample_preview) < 5:
                     sample_preview.append(getattr(item, "rel_path", getattr(item, "path", "")))
             result["breakdown_by_type"] = dict(breakdown)
+            result["slack_bytes_by_type"] = dict(slack_by_type)
             result["sample_preview"] = sample_preview
 
         return result

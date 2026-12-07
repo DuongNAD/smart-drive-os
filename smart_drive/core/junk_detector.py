@@ -932,6 +932,18 @@ class JunkDetector:
         }
 
 
+def junk_type(item: JunkItem) -> str:
+    """The type a report groups ``item`` under: the pattern of the rule it matched.
+
+    Every AppleDouble sidecar is ``._*`` and every bytecode file ``*.pyc``, whatever its own name; ``.DS_Store`` and
+    ``__pycache__`` stay what they were. An item no rule names (a file found in a Polaris cache) goes by its description.
+    """
+    rule = match_junk_rule(
+        name=item.name, is_dir=item.is_dir, max_tier=item.tier, rel_path=item.rel_path, check_location=False
+    )
+    return rule.pattern if rule is not None else (item.description or item.name)
+
+
 __all__ = [
     "KEPT_ACTIVE_PROCESS",
     "KEPT_DEPENDENCY_TREE",
@@ -944,4 +956,5 @@ __all__ = [
     "JunkItem",
     "JunkDetector",
     "collect_registered_mcp_paths",
+    "junk_type",
 ]

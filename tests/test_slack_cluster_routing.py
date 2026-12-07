@@ -533,7 +533,8 @@ class TestCleanAndSsdClean(_Drive):
             "quarantined_count", "quarantined_bytes", "batch_id", "nominal_bytes_reclaimed", "slack_bytes_reclaimed",
             "kept", "protected_by_system", "scan_skipped", "breakdown_by_type", "sample_preview",
         }
-        self.assertEqual(set(result) - before, {"cluster_size", "cluster_size_source"})
+        # slack_bytes_by_type: the space each junk type frees, beside breakdown_by_type (test_mcp_clean_breakdown)
+        self.assertEqual(set(result) - before, {"cluster_size", "cluster_size_source", "slack_bytes_by_type"})
         self.assertLessEqual(before, set(result))
 
     def test_a_sub_dir_is_sized_at_the_cluster_of_the_folder_cleaned(self) -> None:
