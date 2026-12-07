@@ -151,7 +151,13 @@ def oracle_is_junk(target_path: Path) -> Tuple[bool, str]:
     """Authoritative junk pattern matcher oracle."""
     name = target_path.name
     if name.startswith("._"):
-        return True, "AppleDouble resource fork"
+        try:
+            with open(target_path, "rb") as handle:
+                if handle.read(4) == b"\x00\x05\x16\x07":
+                    return True, "AppleDouble resource fork"
+        except OSError:
+            pass
+        return False, "Named ._* without the AppleDouble header"
     if name in JUNK_BASENAMES:
         return True, "System view/thumbnail junk"
     ext = target_path.suffix.lower()

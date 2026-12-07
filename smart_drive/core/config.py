@@ -13,7 +13,7 @@ import re
 from enum import IntEnum
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Tuple, Set
+from typing import Dict, FrozenSet, List, Optional, Tuple, Set, Union
 
 
 # ==============================================================================
@@ -491,6 +491,31 @@ def classify_by_extension(ext: str) -> str:
     return EXT_TO_CATEGORY.get(clean_ext, "Other")
 
 
+# macOS writes an AppleDouble sidecar `._<name>` beside every file and folder it writes on a filesystem that cannot hold
+# extended attributes and resource forks (exFAT, FAT32, SMB shares). Each one starts with this magic number; a file
+# named `._<something>` that does not is somebody's real file.
+APPLE_DOUBLE_PREFIX = "._"
+APPLE_DOUBLE_MAGIC = b"\x00\x05\x16\x07"
+
+
+def is_apple_double(path: "Union[str, os.PathLike[str]]") -> bool:
+    """Whether ``path`` is an AppleDouble sidecar: a regular file named ``._<name>`` whose first 4 bytes are 00 05 16 07.
+
+    The name alone never decides: ``._notes.md`` may be a file someone named that way. A link, a folder and a file
+    that cannot be read are not sidecars either. Reads 4 bytes, and only from a file whose name starts with ``._``.
+    """
+    name = os.path.basename(os.fspath(path))
+    if not name.startswith(APPLE_DOUBLE_PREFIX):
+        return False
+    try:
+        if os.path.islink(path):
+            return False
+        with open(path, "rb") as handle:
+            return handle.read(len(APPLE_DOUBLE_MAGIC)) == APPLE_DOUBLE_MAGIC
+    except (OSError, ValueError):
+        return False
+
+
 def classify_file_entry(name: str, ext: str, rel_path: str = "") -> str:
     """Classifies a file based on name, extension, and optional relative path.
 
@@ -821,6 +846,9 @@ __all__ = [
     "EXT_TO_CATEGORY",
     "classify_by_extension",
     "classify_file_entry",
+    "APPLE_DOUBLE_PREFIX",
+    "APPLE_DOUBLE_MAGIC",
+    "is_apple_double",
     # Junk classification
     "JunkTier",
     "JunkRule",

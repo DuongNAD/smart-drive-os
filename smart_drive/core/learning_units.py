@@ -6,7 +6,8 @@ Recognizes atomic educational resource folders from:
 
 Guarantees:
 - Units are atomic: movers never split units, auto-organize never moves unit roots.
-- All files inside a unit are protected from deletion, except polaris/.cache (Tier 2).
+- All files inside a unit are protected from deletion, except polaris/.cache (Tier 2) and the AppleDouble `._*`
+  sidecars macOS writes beside them (Tier 1, recognised by their 00 05 16 07 header).
 - Fast upward traversal to drive root with path caching.
 
 100% Python Standard Library. Zero external dependencies. Python 3.9+ compatible.

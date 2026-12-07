@@ -16,6 +16,7 @@ from smart_drive.core.junk_detector import (
     KEPT_GIT_TRACKED,
     KEPT_GIT_UNVERIFIED,
     KEPT_MCP_SERVER,
+    KEPT_NOT_APPLE_DOUBLE,
     KEPT_NOT_PROJECT_ROOT,
     KEPT_SYSTEM_REFERENCED,
     JunkDetector,
@@ -109,6 +110,7 @@ KEPT_LABELS: Dict[str, str] = {
     KEPT_NOT_PROJECT_ROOT: "build/dist/.cache folders with no project file (package.json, pyproject.toml...) beside them",
     KEPT_GIT_TRACKED: "tracked by git",
     KEPT_GIT_UNVERIFIED: "inside a git repository that git could not be asked about",
+    KEPT_NOT_APPLE_DOUBLE: "named ._* but without the AppleDouble header (00 05 16 07): real files",
 }
 
 

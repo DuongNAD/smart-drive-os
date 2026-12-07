@@ -75,7 +75,7 @@ DRIVE_FILES: Dict[str, Union[str, bytes]] = {
     # temp files and dumps (3)
     ".DS_Store": b"junk",
     "Thumbs.db": b"junk",
-    "._x": b"junk",
+    "._x": b"\x00\x05\x16\x07junk",  # an AppleDouble sidecar is junk by its header, not its name
     "my_service/__pycache__/app.cpython-313.pyc": bytes(64),
     "web_app/dist/bundle.js": "x\n",
     "scratch.tmp": b"temp",

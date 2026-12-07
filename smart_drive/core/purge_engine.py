@@ -32,6 +32,7 @@ from smart_drive.core.config import (
     JunkTier,
     calculate_allocated_bytes,
     ensure_anti_indexing_markers,
+    is_apple_double,
     is_inside_dependency_tree,
     is_protected_root_dir,
     is_protected_root_file,
@@ -253,6 +254,9 @@ class SecurityGuard:
                 or norm_fwd == "polaris/.cache"
             )
             if is_polaris_cache:
+                return False, ""
+            # A `._*` sidecar macOS wrote (checked by its header, not its name) is Finder metadata, not unit data
+            if is_apple_double(real_target):
                 return False, ""
             return True, f"Inviolable learning unit data ({unit_kind(unit_root)}): {rel_path}"
 

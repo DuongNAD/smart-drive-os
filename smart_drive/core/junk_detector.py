@@ -23,6 +23,7 @@ from smart_drive.core.config import (
     ANTI_INDEXING_FSEVENT_DIR,
     ANTI_INDEXING_FSEVENT_FILE,
     ANTI_INDEXING_ROOT_FILE,
+    APPLE_DOUBLE_PREFIX,
     CLUSTER_SIZE_BYTES,
     JUNK_RULES,
     PROJECT_MANIFEST_DIRS,
@@ -30,6 +31,7 @@ from smart_drive.core.config import (
     JunkRule,
     JunkTier,
     calculate_allocated_bytes,
+    is_apple_double,
     is_inside_dependency_tree,
     is_project_manifest,
     is_protected_root_dir,
@@ -55,6 +57,7 @@ KEPT_ACTIVE_PROCESS = "active_process"  # holds a currently executing process bi
 KEPT_NOT_PROJECT_ROOT = "not_project_root"  # a build/dist/.cache folder with no project manifest beside it
 KEPT_GIT_TRACKED = "git_tracked"  # git tracks files in it: it is part of a repository, not an untracked leftover
 KEPT_GIT_UNVERIFIED = "git_unverified"  # inside a git work tree that git could not be asked about
+KEPT_NOT_APPLE_DOUBLE = "not_apple_double"  # named `._*` but without the AppleDouble header: a real file
 
 GIT_TIMEOUT = 20  # seconds for one `git ls-files`
 # Questions put to git in one scan. A process per entry would take minutes when a repository holds hundreds of files
@@ -319,7 +322,9 @@ class JunkDetector:
 
     Capabilities:
     1. 3-Tier risk categorization (Tier 1: Safe, Tier 2: Dev caches, Tier 3: Logs/Dumps).
-    2. macOS AppleDouble (._*) and .DS_Store detection.
+    2. macOS AppleDouble (._*) and .DS_Store detection. A ``._*`` file counts only when it starts with the AppleDouble
+       header 00 05 16 07 (otherwise it is kept, as ``not_apple_double``); one that does is junk even inside a
+       learning unit.
     3. Windows Thumbs.db, ehthumbs, and $RECYCLE.BIN detection.
     4. Anti-indexing shield protection (.metadata_never_index, no_log).
     5. Inviolable root file and root directory protection.
@@ -691,9 +696,23 @@ class JunkDetector:
             return None
 
         # ----------------------------------------------------------------------
+        # AppleDouble: the header decides, not the name
+        # ----------------------------------------------------------------------
+        # `._notes.md` may be a real file; only one that starts with 00 05 16 07 is a sidecar macOS wrote. A sidecar
+        # holds Finder metadata about its neighbour, never the neighbour's content, so it is junk inside a learning
+        # unit as well (the unit's own files stay inviolable).
+        apple_double = False
+        if not is_dir and clean_name.startswith(APPLE_DOUBLE_PREFIX):
+            if not is_apple_double(path):
+                self.kept[KEPT_NOT_APPLE_DOUBLE] = self.kept.get(KEPT_NOT_APPLE_DOUBLE, 0) + 1
+                self._entry_kept_reason = KEPT_NOT_APPLE_DOUBLE
+                return None
+            apple_double = True
+
+        # ----------------------------------------------------------------------
         # HARD SAFEGUARD 3: Learning Unit Protection (Aurora & Polaris)
         # ----------------------------------------------------------------------
-        unit_root = find_unit_root(path, self.drive_root)
+        unit_root = None if apple_double else find_unit_root(path, self.drive_root)
         if unit_root is not None:
             # Everything inside a unit is protected, EXCEPT polaris/.cache/**
             norm_fwd = norm_rel.lower().replace("\\", "/")
@@ -919,6 +938,7 @@ __all__ = [
     "KEPT_GIT_TRACKED",
     "KEPT_GIT_UNVERIFIED",
     "KEPT_MCP_SERVER",
+    "KEPT_NOT_APPLE_DOUBLE",
     "KEPT_NOT_PROJECT_ROOT",
     "KEPT_SYSTEM_REFERENCED",
     "JunkItem",
