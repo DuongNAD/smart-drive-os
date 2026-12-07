@@ -516,7 +516,7 @@ def is_apple_double(path: "Union[str, os.PathLike[str]]") -> bool:
         return False
 
 
-def classify_file_entry(name: str, ext: str, rel_path: str = "") -> str:
+def classify_file_entry(name: str, ext: str, rel_path: str = "", path: Optional[str] = None) -> str:
     """Classifies a file based on name, extension, and optional relative path.
 
     Handles AppleDouble '._*' and special system files before falling back
@@ -526,6 +526,8 @@ def classify_file_entry(name: str, ext: str, rel_path: str = "") -> str:
         name: Base filename (e.g. '._test.py', 'document.pdf').
         ext: Extension (e.g. '.pdf').
         rel_path: Relative path from drive root (optional).
+        path: The file on disk (optional). Given, a '._*' name is System Junk only when the file is an AppleDouble
+            sidecar (``is_apple_double``), as ``clean`` judges it; without it the name decides.
 
     Returns:
         Category string.
@@ -533,7 +535,9 @@ def classify_file_entry(name: str, ext: str, rel_path: str = "") -> str:
     name_lower = name.lower()
 
     # Special AppleDouble resource forks and OS caches
-    if name_lower.startswith("._") or name_lower in {".ds_store", "thumbs.db", "desktop.ini"}:
+    if name_lower in {".ds_store", "thumbs.db", "desktop.ini"}:
+        return "System Junk"
+    if name_lower.startswith(APPLE_DOUBLE_PREFIX) and (path is None or is_apple_double(path)):
         return "System Junk"
 
     # Contextual check: learning path priority for PDFs

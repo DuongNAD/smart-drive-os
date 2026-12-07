@@ -17,8 +17,10 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from smart_drive.core.config import (
+    APPLE_DOUBLE_PREFIX,
     DEFAULT_EXCLUDE_DIRS,
     classify_file_entry,
+    is_apple_double,
 )
 from smart_drive.core.exfat_compat import normalize_rel_path
 from smart_drive.indexer.db import DatabaseManager
@@ -75,11 +77,15 @@ class IndexManager:
     def _normalize_rel_path(self, full_path: str) -> str:
         return normalize_rel_path(full_path, self.drive_root)
 
-    def _should_skip_file(self, name: str) -> bool:
-        """Skips AppleDouble and transient OS caches from search index."""
+    def _should_skip_file(self, name: str, path: Optional[str] = None) -> bool:
+        """Skips AppleDouble and transient OS caches from search index.
+
+        With ``path`` a '._*' file is skipped only when it is an AppleDouble sidecar (its header says so), as ``clean``
+        judges it: a real file named '._notes.md' stays searchable.
+        """
         name_lower = name.lower()
-        if name_lower.startswith("._"):
-            return True
+        if name_lower.startswith(APPLE_DOUBLE_PREFIX):
+            return path is None or is_apple_double(path)
         if name_lower in {".ds_store", "thumbs.db", "desktop.ini"}:
             return True
         return False
@@ -88,7 +94,7 @@ class IndexManager:
         """Scans disk yielding (rel_path, filename, ext, size, mtime, category)."""
         root = os.path.abspath(start_dir) if start_dir else self.drive_root
         if os.path.isfile(root):
-            if not self._should_skip_file(os.path.basename(root)):
+            if not self._should_skip_file(os.path.basename(root), root):
                 rel_path = self._normalize_rel_path(root)
                 filename = os.path.basename(root)
                 ext = os.path.splitext(filename)[1].lower()
@@ -96,7 +102,7 @@ class IndexManager:
                     stat = os.stat(root)
                     size = stat.st_size
                     mtime = stat.st_mtime
-                    category = classify_file_entry(filename, ext, rel_path)
+                    category = classify_file_entry(filename, ext, rel_path, path=root)
                     yield rel_path, filename, ext, size, mtime, category
                 except (OSError, PermissionError):
                     pass
@@ -113,7 +119,7 @@ class IndexManager:
                                 if entry.name.lower() not in self.exclude_dirs:
                                     stack.append(entry.path)
                             elif entry.is_file(follow_symlinks=False):
-                                if self._should_skip_file(entry.name):
+                                if self._should_skip_file(entry.name, entry.path):
                                     continue
                                 rel_path = self._normalize_rel_path(entry.path)
                                 filename = entry.name
@@ -121,7 +127,7 @@ class IndexManager:
                                 stat = entry.stat()
                                 size = stat.st_size
                                 mtime = stat.st_mtime
-                                category = classify_file_entry(filename, ext, rel_path)
+                                category = classify_file_entry(filename, ext, rel_path, path=entry.path)
                                 yield rel_path, filename, ext, size, mtime, category
                         except (OSError, PermissionError):
                             continue

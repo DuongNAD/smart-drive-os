@@ -576,9 +576,12 @@ class StorageAuditor:
 
         return "Other"
 
-    def classify_category(self, name: str, ext: str, rel_path: str = "") -> str:
-        """Classifies a file entry into one of 7 functional categories or 'Other'."""
-        return classify_file_entry(name, ext, rel_path)
+    def classify_category(self, name: str, ext: str, rel_path: str = "", path: Optional[str] = None) -> str:
+        """Classifies a file entry into one of 7 functional categories or 'Other'.
+
+        With ``path`` a '._*' file counts as System Junk only when it is an AppleDouble sidecar, as ``clean`` judges it.
+        """
+        return classify_file_entry(name, ext, rel_path, path=path)
 
     def calculate_allocation(self, size: int) -> int:
         """Calculates physical cluster allocation for a given size at ``cluster_size``."""
@@ -687,7 +690,7 @@ class StorageAuditor:
                 taxonomies[tax_name].record_file(size, allocated)
 
                 # 2. Category / MIME Breakdown
-                cat_name = self.classify_category(entry.name, entry.ext, entry.rel_path)
+                cat_name = self.classify_category(entry.name, entry.ext, entry.rel_path, path=entry.path)
                 if cat_name not in categories:
                     cat_name = "Other"
                 categories[cat_name].record_file(entry.ext, size, allocated)
