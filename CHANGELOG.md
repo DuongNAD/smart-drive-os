@@ -7,11 +7,17 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `clean` / `ssd_clean`: an AppleDouble `._*` sidecar is junk only when its first 4 bytes are the AppleDouble header `00 05 16 07`, and then inside an Aurora/Polaris learning unit too (the unit's own files stay inviolable). A Mac writes one beside every file it writes on an exFAT drive, each a whole 512 KB cluster; tier 1 found none of the 103 in one Aurora course. Any other `._*` file is a real file: it is kept and counted as `not_apple_double`. `tests/test_junk_apple_double.py`.
+- `ssd_clean`: a dry run keys `breakdown_by_type` by the rule matched (`._*`, `*.pyc`, `.DS_Store`...) instead of each file name, and adds `slack_bytes_by_type`, the drive space each type frees. `tests/test_mcp_clean_breakdown.py`.
+
 ### Fixed
 
 - `status` / `sentinel` / `ssd_status`: a linked worktree made on another system no longer shows the branch `error`. Its `.git` file names that system's path (`gitdir: D:/repo/.git/worktrees/<name>` on a drive mounted as `/Volumes/<name>` on macOS), so git could not open it. The git check now maps the recorded path onto the mounted drive, accepts the mapping only when the worktree's back link names the same folder, and reads it with `--git-dir` / `--work-tree`; nothing in the worktree or the repository is rewritten, so it stays valid for the system that made it. `tests/test_sentinel.py` covers the mapping and a `.git` file that points at another worktree.
 - `status` / `sentinel` / `ssd_status`: a repository checked out on Windows no longer counts every file as uncommitted on macOS or Linux. Git for Windows writes CRLF copies of files committed with LF, and git elsewhere listed each of them as modified (871 of 873 entries in one repository on the test drive). The git check now runs `git status` with `core.autocrlf=input`, which compares the working file with its CRLF turned into LF, for that read only; real edits still count.
 - `status` / `sentinel` / `ssd_status`: untracked AppleDouble files (`._name`, which macOS writes beside files on exFAT) and `.DS_Store` no longer make a repository dirty; one repository on the test drive listed 1,708 of them and nothing else. They are counted in the new field `os_metadata_untracked` of each repository instead, and `smart-drive clean` removes them. A tracked file whose name starts with `._` still counts when it changes.
+- `search` / `audit`: a `._*` file is left out of the index and counted as System Junk only when it is an AppleDouble sidecar, as `clean` judges it; a real file named `._notes.md` is searchable and classified by its extension. `tests/test_index_audit_apple_double.py`.
 
 ## [1.5.1] - 2026-11-30
 

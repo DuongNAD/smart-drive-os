@@ -215,7 +215,7 @@ Cần Node.js >= 22.4 và git. `--dry-run` xem trước; `--check --json` báo t
 ## Dọn Rác An Toàn
 
 Tệp rác chia làm 3 tầng với mặc định chạy thử (`--dry-run`, cần `--apply` để cách ly hoặc xóa thật):
-1. **Tier 1 (Rác Metadata Hệ Điều Hành & Bytecode)**: macOS `.DS_Store`, `._*` AppleDouble, `.Spotlight-V100`, `.Trashes`, `.TemporaryItems`; Windows `Thumbs.db`, `desktop.ini`, `ehthumbs.db`, `ehthumbs_vista.db`, `$RECYCLE.BIN`; Python `__pycache__`, `*.pyc`, `*.pyo`.
+1. **Tier 1 (Rác Metadata Hệ Điều Hành & Bytecode)**: macOS `.DS_Store`, `._*` AppleDouble (chỉ file bắt đầu bằng header AppleDouble `00 05 16 07`, kể cả trong learning unit Aurora/Polaris; file `._*` khác được giữ lại, ghi là `not_apple_double`), `.Spotlight-V100`, `.Trashes`, `.TemporaryItems`; Windows `Thumbs.db`, `desktop.ini`, `ehthumbs.db`, `ehthumbs_vista.db`, `$RECYCLE.BIN`; Python `__pycache__`, `*.pyc`, `*.pyo`.
 2. **Tier 2 (Cache Biên Dịch & Phát Triển)**: `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.tox`, `.nox`, `.coverage`, `htmlcov`, `*.egg-info`; thư mục `build`, `dist` và `.cache` nằm cạnh một tệp dự án; cache cũ `polaris/.cache/**`.
 3. **Tier 3 (Tệp Tạm & Crash Dump)**: `*.tmp`, `*.temp`, `*.swp`, `*.swo`, `*~`, `*.dmp`, `core` và `core.<pid>` (core dump Unix; `core.py` hay `core.js` là mã nguồn, không bao giờ khớp), `hs_err_pid*.log`.
 

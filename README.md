@@ -216,7 +216,7 @@ Certified on the [M8ven MCP Directory](https://m8ven.ai/mcp/duongnad-smart-drive
 ## Safe Junk Cleaner
 
 Purgeable files are grouped into 3 tiers with a mandatory dry-run default (`--apply` required to move or delete):
-1. **Tier 1 (Safe OS Metadata & Bytecode)**: macOS `.DS_Store`, `._*` AppleDouble, `.Spotlight-V100`, `.Trashes`, `.TemporaryItems`; Windows `Thumbs.db`, `desktop.ini`, `ehthumbs.db`, `ehthumbs_vista.db`, `$RECYCLE.BIN`; Python `__pycache__`, `*.pyc`, `*.pyo`.
+1. **Tier 1 (Safe OS Metadata & Bytecode)**: macOS `.DS_Store`, `._*` AppleDouble (only a file that starts with the AppleDouble header `00 05 16 07`, inside Aurora/Polaris learning units too; any other `._*` file is kept as `not_apple_double`), `.Spotlight-V100`, `.Trashes`, `.TemporaryItems`; Windows `Thumbs.db`, `desktop.ini`, `ehthumbs.db`, `ehthumbs_vista.db`, `$RECYCLE.BIN`; Python `__pycache__`, `*.pyc`, `*.pyo`.
 2. **Tier 2 (Developer Caches)**: `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.tox`, `.nox`, `.coverage`, `htmlcov`, `*.egg-info`; `build`, `dist` and `.cache` folders next to a project file; legacy `polaris/.cache/**`.
 3. **Tier 3 (Transient & Dumps)**: `*.tmp`, `*.temp`, `*.swp`, `*.swo`, `*~`, `*.dmp`, `core` and `core.<pid>` (a Unix core dump; `core.py` or `core.js` is a source file and never matches), `hs_err_pid*.log`.
 
