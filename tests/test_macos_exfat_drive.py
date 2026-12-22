@@ -93,7 +93,7 @@ class TestRealExfatDrive(unittest.TestCase):
         self.assertEqual((git["repos_checked"], git["unreadable_repos"], git["dirty_repos"]), (1, 0, 1), git)
 
     def test_5_a_folder_used_by_a_launch_agent_stays_where_it_is(self) -> None:
-        used, free = self.drive / "sync tool", self.drive / "loose folder"
+        used, free = self.drive / "sync tool", self.drive / "other tool"
         for folder in (used, free):
             folder.mkdir()
             (folder / "run.py").write_text("print(1)\n", encoding="utf-8")
@@ -102,7 +102,7 @@ class TestRealExfatDrive(unittest.TestCase):
         (agents / "me.sync.plist").write_bytes(plistlib.dumps({"Label": "me.sync", "Program": str(used / "run.py")}))
         self.cli("organize", "--apply")
         self.assertTrue(used.exists(), "launchd starts a program in this folder")
-        self.assertFalse(free.exists(), "an unused loose folder is organized")
+        self.assertFalse(free.exists(), "the same kind of folder is organized when nothing uses it")
 
     def test_6_checkup_and_shield_run(self) -> None:
         self.assertIsInstance(self.data("checkup")["score"], int)
