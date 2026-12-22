@@ -97,6 +97,7 @@ class TestEveryGitCommandDisablesTheDaemon(unittest.TestCase):
 
     def test_sentinel_git_status(self) -> None:
         (self.root / "proj" / ".git").mkdir(parents=True)
+        (self.root / "proj" / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
         run = RecordingRun()
         with patch.object(sentinel.subprocess, "run", run):
             sentinel.check_git_repositories(str(self.root))

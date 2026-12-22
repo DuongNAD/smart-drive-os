@@ -13,6 +13,10 @@ from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 from smart_drive.core.sentinel import SentinelEngine
 
 
+# Leftovers of one interrupted job fail alike: a few examples say as much as the whole list.
+_UNREADABLE_SHOWN = 5
+
+
 def _use_color() -> bool:
     """ANSI colours only for a real terminal that has not opted out (https://no-color.org)."""
     return sys.stdout.isatty() and "NO_COLOR" not in os.environ
@@ -96,11 +100,12 @@ def format_ansi_report(report: dict, color: bool = True) -> str:
     git_info = report.get("git_status", {})
     repos_checked = git_info.get("repos_checked", 0)
     if repos_checked > 0:
-        if git_info.get("dirty_repos") == 0 and git_info.get("unpushed_repos") == 0:
+        unreadable = [r for r in git_info.get("details", []) if r.get("error")]
+        if git_info.get("dirty_repos") == 0 and git_info.get("unpushed_repos") == 0 and not unreadable:
             lines.append(f"[{C_GREEN}✓{C_RESET}] Git Repositories ({repos_checked} checked): All clean and synchronized!")
         else:
             lines.append(f"[{C_YELLOW}!{C_RESET}] Git Repositories ({repos_checked} checked):")
-            lines.append(f"    - Clean: {git_info.get('clean_repos')}, Dirty: {git_info.get('dirty_repos')}, Unpushed: {git_info.get('unpushed_repos')}")
+            lines.append(f"    - Clean: {git_info.get('clean_repos')}, Dirty: {git_info.get('dirty_repos')}, Unpushed: {git_info.get('unpushed_repos')}, Unreadable: {len(unreadable)}")
             for r in git_info.get("details", []):
                 if r.get("is_dirty") or r.get("ahead", 0) > 0:
                     status_parts = []
@@ -109,6 +114,10 @@ def format_ansi_report(report: dict, color: bool = True) -> str:
                     if r.get("ahead", 0) > 0:
                         status_parts.append(f"{r.get('ahead')} to push")
                     lines.append(f"      * {r.get('path')} [{r.get('branch')}]: {', '.join(status_parts)}")
+            for r in unreadable[:_UNREADABLE_SHOWN]:
+                lines.append(f"      * {r.get('path')}: could not be read ({r.get('error')})")
+            if len(unreadable) > _UNREADABLE_SHOWN:
+                lines.append(f"      * ... and {len(unreadable) - _UNREADABLE_SHOWN} more that could not be read")
     else:
         lines.append(f"[{C_GREEN}✓{C_RESET}] Git Repositories: 0 checked in root scope")
 

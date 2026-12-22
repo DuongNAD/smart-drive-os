@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional
 
@@ -325,6 +326,92 @@ def _is_untracked_os_metadata(entry: str) -> bool:
     return name.startswith("._") or name.lower() == ".ds_store"
 
 
+# One `git status` per repository, run side by side: one after another, 289 repositories took 18 s of a health check.
+_GIT_STATUS_WORKERS = 8
+_GIT_STATUS_TIMEOUT_SECS = 15
+
+
+def _unreadable_repo(rel_repo: str, reason: str) -> Dict[str, Any]:
+    return {
+        "path": rel_repo,
+        "branch": "error",
+        "is_dirty": False,
+        "uncommitted_count": 0,
+        "os_metadata_untracked": 0,
+        "ahead": 0,
+        "behind": 0,
+        "error": reason,
+    }
+
+
+def _repo_status(repo_dir: str, root: str, git_env: Dict[str, str]) -> Dict[str, Any]:
+    """Branch, uncommitted and unpushed work of one repository; an entry with ``error`` when git cannot read it."""
+    rel_repo = os.path.relpath(repo_dir, root).replace("\\", "/")
+    dot_git = os.path.join(repo_dir, ".git")
+    # git skips a .git folder without HEAD and goes on to the parent folders, so inside another repository it would
+    # answer with the status of that one
+    if os.path.isdir(dot_git) and not os.path.lexists(os.path.join(dot_git, "HEAD")):
+        return _unreadable_repo(rel_repo, "not a git repository: its .git folder has no HEAD (an interrupted clone or init)")
+    # The drive moves between systems: a checkout made on Windows (core.autocrlf=true there) holds CRLF files whose
+    # committed form is LF, and git on macOS or Linux would list every one of them as modified. core.autocrlf=input
+    # compares the working file with its CRLF turned into LF, so only real edits count as uncommitted. It applies to
+    # this read only; a file committed with CRLF, and paths that .gitattributes marks -text or eol=..., are compared
+    # as before.
+    line_endings = ("-c", "core.autocrlf=input")
+    # a worktree made on another system names its git dir by that system's path; read it through the copy on
+    # this drive instead of reporting the branch as "error"
+    mapped_git_dir = _foreign_worktree_git_dir(repo_dir, root)
+    location = [f"--git-dir={mapped_git_dir}", f"--work-tree={repo_dir}"] if mapped_git_dir else []
+    try:
+        res = subprocess.run(
+            ["git", *NO_FSMONITOR, *line_endings, *location, "status", "--porcelain", "-b"],
+            cwd=repo_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_GIT_STATUS_TIMEOUT_SECS,
+            check=False,
+            env=git_env,
+        )
+    except subprocess.TimeoutExpired:
+        return _unreadable_repo(rel_repo, f"git status took longer than {_GIT_STATUS_TIMEOUT_SECS} s")
+    except (subprocess.SubprocessError, OSError) as err:
+        return _unreadable_repo(rel_repo, f"git could not run: {err}")
+    if res.returncode != 0:
+        reason = next((ln.strip() for ln in (res.stderr or "").splitlines() if ln.strip()), "")
+        return _unreadable_repo(rel_repo, reason or f"git status exited with code {res.returncode}")
+
+    lines = [ln for ln in res.stdout.strip().split("\n") if ln.strip()]
+    branch_line = lines[0] if lines else ""
+    branch = "unknown"
+    ahead = 0
+    behind = 0
+    if branch_line.startswith("## "):
+        branch = branch_line[3:].split("...")[0].strip()
+        m_ahead = re.search(r"ahead (\d+)", branch_line)
+        if m_ahead:
+            ahead = int(m_ahead.group(1))
+        m_behind = re.search(r"behind (\d+)", branch_line)
+        if m_behind:
+            behind = int(m_behind.group(1))
+
+    entries = lines[1:]
+    # macOS writes an AppleDouble `._name` beside every file it touches on exFAT, and Finder a
+    # .DS_Store; untracked, they are drive junk (`smart-drive clean`), not uncommitted work
+    os_metadata = [e for e in entries if _is_untracked_os_metadata(e)]
+    uncommitted_changes = [e for e in entries if not _is_untracked_os_metadata(e)]
+    return {
+        "path": rel_repo,
+        "branch": branch,
+        "is_dirty": len(uncommitted_changes) > 0,
+        "uncommitted_count": len(uncommitted_changes),
+        "os_metadata_untracked": len(os_metadata),
+        "ahead": ahead,
+        "behind": behind,
+    }
+
+
 def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
     """Inspects git repositories across the drive up to max_depth."""
     repos_found: List[str] = []
@@ -353,103 +440,20 @@ def check_git_repositories(root: str, max_depth: int = 4) -> Dict[str, Any]:
     except (OSError, ValueError):
         pass
 
-    repo_details: List[Dict[str, Any]] = []
-    clean_count = 0
-    dirty_count = 0
-    unpushed_count = 0
     # `git status` refreshes the index it reads and writes it back unless optional locks are off; a health check
     # must leave every repository as it found it (a clone copied to another drive has a stale index)
     git_env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
-    # The drive moves between systems: a checkout made on Windows (core.autocrlf=true there) holds CRLF files whose
-    # committed form is LF, and git on macOS or Linux would list every one of them as modified. core.autocrlf=input
-    # compares the working file with its CRLF turned into LF, so only real edits count as uncommitted. It applies to
-    # this read only; a file committed with CRLF, and paths that .gitattributes marks -text or eol=..., are compared
-    # as before.
-    line_endings = ("-c", "core.autocrlf=input")
+    with ThreadPoolExecutor(max_workers=_GIT_STATUS_WORKERS) as pool:
+        details = list(pool.map(lambda repo_dir: _repo_status(repo_dir, root, git_env), repos_found))
 
-    for repo_dir in repos_found:
-        rel_repo = os.path.relpath(repo_dir, root).replace("\\", "/")
-        # a worktree made on another system names its git dir by that system's path; read it through the copy on
-        # this drive instead of reporting the branch as "error"
-        mapped_git_dir = _foreign_worktree_git_dir(repo_dir, root)
-        location = [f"--git-dir={mapped_git_dir}", f"--work-tree={repo_dir}"] if mapped_git_dir else []
-        try:
-            res = subprocess.run(
-                ["git", *NO_FSMONITOR, *line_endings, *location, "status", "--porcelain", "-b"],
-                cwd=repo_dir,
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-                env=git_env,
-            )
-            if res.returncode == 0:
-                lines = [ln for ln in res.stdout.strip().split("\n") if ln.strip()]
-                branch_line = lines[0] if lines else ""
-                branch = "unknown"
-                ahead = 0
-                behind = 0
-
-                if branch_line.startswith("## "):
-                    b_part = branch_line[3:].split("...")[0].strip()
-                    branch = b_part
-                    m_ahead = re.search(r"ahead (\d+)", branch_line)
-                    if m_ahead:
-                        ahead = int(m_ahead.group(1))
-                    m_behind = re.search(r"behind (\d+)", branch_line)
-                    if m_behind:
-                        behind = int(m_behind.group(1))
-
-                entries = lines[1:] if len(lines) > 1 else []
-                # macOS writes an AppleDouble `._name` beside every file it touches on exFAT, and Finder a
-                # .DS_Store; untracked, they are drive junk (`smart-drive clean`), not uncommitted work
-                os_metadata = [e for e in entries if _is_untracked_os_metadata(e)]
-                uncommitted_changes = [e for e in entries if not _is_untracked_os_metadata(e)]
-                is_dirty = len(uncommitted_changes) > 0
-
-                if is_dirty:
-                    dirty_count += 1
-                if ahead > 0:
-                    unpushed_count += 1
-                if not is_dirty and ahead == 0 and behind == 0:
-                    clean_count += 1
-
-                repo_details.append({
-                    "path": rel_repo,
-                    "branch": branch,
-                    "is_dirty": is_dirty,
-                    "uncommitted_count": len(uncommitted_changes),
-                    "os_metadata_untracked": len(os_metadata),
-                    "ahead": ahead,
-                    "behind": behind,
-                })
-            else:
-                repo_details.append({
-                    "path": rel_repo,
-                    "branch": "error",
-                    "is_dirty": False,
-                    "uncommitted_count": 0,
-                    "os_metadata_untracked": 0,
-                    "ahead": 0,
-                    "behind": 0,
-                })
-        except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
-            repo_details.append({
-                "path": rel_repo,
-                "branch": "error",
-                "is_dirty": False,
-                "uncommitted_count": 0,
-                "os_metadata_untracked": 0,
-                "ahead": 0,
-                "behind": 0,
-            })
-
+    readable = [d for d in details if "error" not in d]
     return {
         "repos_checked": len(repos_found),
-        "clean_repos": clean_count,
-        "dirty_repos": dirty_count,
-        "unpushed_repos": unpushed_count,
-        "details": repo_details,
+        "clean_repos": sum(not d["is_dirty"] and d["ahead"] == 0 and d["behind"] == 0 for d in readable),
+        "dirty_repos": sum(d["is_dirty"] for d in readable),
+        "unpushed_repos": sum(d["ahead"] > 0 for d in readable),
+        "unreadable_repos": len(details) - len(readable),
+        "details": details,
     }
 
 
@@ -496,6 +500,12 @@ class SentinelEngine:
         warnings: List[str] = []
         if capacity_info.get("warning"):
             warnings.append(str(capacity_info["warning"]))
+        unreadable = [d for d in git_info["details"] if "error" in d]
+        if unreadable:
+            warnings.append(
+                f"GIT: {len(unreadable)} of {git_info['repos_checked']} repositories could not be read, "
+                f"e.g. {unreadable[0]['path']}: {unreadable[0]['error']}"
+            )
 
         is_healthy = (
             is_mounted
