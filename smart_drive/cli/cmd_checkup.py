@@ -765,6 +765,14 @@ def cmd_checkup(args: argparse.Namespace) -> int:
     lang = getattr(args, "lang", None)
     as_json = bool(getattr(args, "json", False))
 
+    # Several full scans of the drive: minutes on one with a million files, and silent it looks frozen.
+    # On stderr, so that --json and a redirected report stay clean.
+    vietnamese = detect_preferred_lang(lang) == "vi"
+    sys.stderr.write(
+        f"Đang quét {root}, ổ có nhiều file có thể mất vài phút...\n" if vietnamese
+        else f"Scanning {root}; a drive with many files can take a few minutes...\n"
+    )
+    sys.stderr.flush()
     report = run_checkup(root=root, include_dup=include_dup, lang=lang)
     if as_json:
         print(json.dumps(report, indent=2, ensure_ascii=False))

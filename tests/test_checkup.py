@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import Any, Dict, List
 import unittest
 from unittest.mock import patch
 
@@ -275,6 +276,21 @@ class TestCheckup(SmartDriveTestCase):
         step = next(s for s in rep["next_steps"] if s["category"] == "broken_paths")
         self.assertEqual(step["command"], "smart-drive paths --broken --fix")
         self.assertIn("Repair 1 broken", step["title"])
+
+
+class TestCheckupSaysItIsWorking(SmartDriveTestCase):
+    def test_the_notice_comes_before_the_scan_and_stays_off_stdout(self) -> None:
+        out, err = io.StringIO(), io.StringIO()
+        seen: List[str] = []
+
+        def scan(**_kwargs: Any) -> Dict[str, Any]:
+            seen.append(err.getvalue())
+            return {"score": 100}
+
+        with patch("smart_drive.cli.cmd_checkup.run_checkup", side_effect=scan), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(cli_main(["checkup", "--root", str(self.test_dir), "--lang", "en", "--json"]), 0)
+        self.assertIn("a few minutes", seen[0])
+        self.assertNotIn("minutes", out.getvalue())
 
 
 if __name__ == "__main__":
