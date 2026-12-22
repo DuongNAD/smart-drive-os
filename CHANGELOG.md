@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+`status`, `ssd_status`, `repos` and `checkup` on drives with hundreds of repositories, and drives shared between Windows and macOS.
+
 ### Changed
 
 - `clean` / `ssd_clean`: an AppleDouble `._*` sidecar is junk only when its first 4 bytes are the AppleDouble header `00 05 16 07`, and then inside an Aurora/Polaris learning unit too (the unit's own files stay inviolable). A Mac writes one beside every file it writes on an exFAT drive, each a whole 512 KB cluster; tier 1 found none of the 103 in one Aurora course. Any other `._*` file is a real file: it is kept and counted as `not_apple_double`. `tests/test_junk_apple_double.py`.
@@ -549,7 +553,8 @@ in the same release.
   for `wow! a!b!c`, and "Goodbye!" and the Python-missing error printed without their `!`. Delayed expansion is now off;
   only the line of `SmartDrive.bat` that shows the drive root switches it on.
 
-[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.1...main
+[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.6.0...main
+[1.6.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.4.5...v1.5.0
 [1.4.5]: https://github.com/DuongNAD/smart-drive-os/compare/v1.4.4...v1.4.5
