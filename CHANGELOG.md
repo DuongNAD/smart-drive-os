@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-22
+
+macOS: what the system uses stays where it is, and `health`, `checkup` and `shield` know the Mac they run on.
+
 ### Added
 
 - macOS: `organize`, `clean`, `stage` and `bloat` leave a folder alone when a launch agent, a launch daemon or a Dock item uses it, as they do on Windows for services, startup entries and shortcuts. `tests/test_macos_references.py`.
@@ -565,7 +569,8 @@ in the same release.
   for `wow! a!b!c`, and "Goodbye!" and the Python-missing error printed without their `!`. Delayed expansion is now off;
   only the line of `SmartDrive.bat` that shows the drive root switches it on.
 
-[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.6.0...main
+[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.7.0...main
+[1.7.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.4.5...v1.5.0
