@@ -208,8 +208,8 @@ def run_checkup(
     broken_fixable_on_drive = int(broken_report["fixable_on_drive_count"])
     stale_ide_count = len(broken_report["ide_and_agents"])
 
-    # 10. Large C: developer caches on Windows
-    do_c_scan = (sys.platform == "win32" and home is None) if scan_c_caches is None else scan_c_caches
+    # 10. Large developer caches on the system drive (C:, or the Mac's own disk)
+    do_c_scan = (sys.platform in ("win32", "darwin") and home is None) if scan_c_caches is None else scan_c_caches
     c_cache_summary: Optional[Dict[str, Any]] = None
     c_reclaimable_bytes = 0
     c_discovered_count = 0
@@ -463,12 +463,13 @@ def run_checkup(
         })
 
     if c_discovered_count > 0 and c_reclaimable_bytes > 0:
+        on_windows = sys.platform == "win32"
         if resolved_lang == "vi":
-            title = f"Chuyển {c_discovered_count} bộ nhớ đệm lớn trên ổ C: ({_format_bytes(c_reclaimable_bytes)}) sang ổ phụ"
-            desc = "Giải phóng dung lượng ổ hệ thống C: bằng NTFS junction an toàn."
+            title = f"Chuyển {c_discovered_count} bộ nhớ đệm lớn trên {'ổ C:' if on_windows else 'ổ hệ thống'} ({_format_bytes(c_reclaimable_bytes)}) sang ổ phụ"
+            desc = f"Giải phóng dung lượng ổ hệ thống bằng {'NTFS junction' if on_windows else 'liên kết tượng trưng'} an toàn."
         else:
-            title = f"Offload {c_discovered_count} heavy C: drive cache(s) ({_format_bytes(c_reclaimable_bytes)})"
-            desc = "Free system drive space using transactional NTFS junctions."
+            title = f"Offload {c_discovered_count} heavy {'C:' if on_windows else 'system'} drive cache(s) ({_format_bytes(c_reclaimable_bytes)})"
+            desc = f"Free system drive space using transactional {'NTFS junctions' if on_windows else 'symbolic links'}."
         candidate_steps.append({
             "priority": 55,
             "category": "quarantine_and_aux",
