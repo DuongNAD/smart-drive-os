@@ -37,6 +37,7 @@ from smart_drive.core.drive_detector import (
     Win32DriveBackend,
 )
 from smart_drive.core.fsinfo import cluster_size_text, detect_filesystem
+from smart_drive.core.macos import volume_facts
 
 
 # ==============================================================================
@@ -310,11 +311,23 @@ def _check_path_health(path: str) -> SSDHealthReport:
     free_percent = round(usage.free / usage.total * 100.0, 2) if usage.total else 0.0
     mount_or_path = info.mount_point or path
     unorg_dev, wip_ov = inspect_dev_projects_health(mount_or_path)
+    trim, trim_message = None, "TRIM is not queried on this OS"
+    disk_warnings: List[str] = []
+    if sys.platform == "darwin":
+        facts = volume_facts(mount_or_path)
+        trim, trim_message = facts.trim, facts.trim_message()
+        if facts.smart.lower() == "failing":
+            disk_warnings.append("CRITICAL: macOS reports that this disk is failing (SMART). Back up its data now.")
+        if trim is False and facts.solid_state:
+            disk_warnings.append(
+                "TRIM is off for this SSD, so its writes slow down over time. macOS turns TRIM on by itself only for "
+                "Apple SSDs; `man trimforce` explains how to turn it on for others, and its risks."
+            )
     return SSDHealthReport(
         drive_letter=mount_or_path,
         filesystem=info.display_name,
-        trim_enabled=None,
-        trim_status_message="TRIM is not queried on this OS",
+        trim_enabled=trim,
+        trim_status_message=trim_message,
         total_bytes=usage.total,
         free_bytes=usage.free,
         free_percent=free_percent,
@@ -323,12 +336,12 @@ def _check_path_health(path: str) -> SSDHealthReport:
             free_percent=free_percent,
             free_bytes=usage.free,
             total_bytes=usage.total,
-            trim_enabled=None,
+            trim_enabled=None,  # its advice is the Windows command; macOS has its own above
             filesystem=info.display_name,
             cluster_size_bytes=info.block_size,
             unorganized_dev_projects=unorg_dev,
             wip_overload=wip_ov,
-        ),
+        ) + disk_warnings,
         unorganized_dev_projects=unorg_dev,
         wip_overload=wip_ov,
     )

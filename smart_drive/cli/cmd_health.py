@@ -9,6 +9,7 @@ from typing import Optional
 
 from smart_drive.core.fsinfo import cluster_size_text
 from smart_drive.core.health import check_drive_health
+from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
 
 def format_bytes_human(b: int) -> str:
@@ -28,6 +29,12 @@ def cmd_health(args: argparse.Namespace) -> int:
     """Handles the `health` subcommand."""
     target_drive: Optional[str] = getattr(args, "drive", None) or getattr(args, "root", None)
     json_mode: bool = getattr(args, "json", False)
+    if target_drive is None and sys.platform != "win32":
+        # There are no drive letters to pick a default from: take the drive every other command would work on.
+        try:
+            target_drive = resolve_drive_root(None).path
+        except DriveRootNotFound:
+            pass  # check_drive_health explains how to name the volume
 
     try:
         report = check_drive_health(target_drive)
