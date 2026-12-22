@@ -512,7 +512,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "ssd_status",
-        "description": "Inspects SSD mount status, anti-indexing shield integrity (.metadata_never_index, .fseventsd/no_log), SQLite search database integrity, exFAT safety, and Git multi-repository status.",
+        "description": "Inspects SSD mount status, anti-indexing shield integrity (.metadata_never_index, .fseventsd/no_log), SQLite search database integrity, exFAT safety, and Git multi-repository status. git_status.details lists only the repositories that need attention (uncommitted, unpushed or unreadable), at most 20; the counts cover all of them.",
         "annotations": {
             "readOnlyHint": True,
             "destructiveHint": False,
@@ -525,7 +525,13 @@ TOOLS: List[Dict[str, Any]] = [
         "openWorldHint": False,
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "compact": {
+                    "type": "boolean",
+                    "description": "List only repositories that need attention, at most 20, to preserve token budget (default: true). false lists every repository.",
+                    "default": True,
+                },
+            },
         },
     },
     {
@@ -1394,6 +1400,21 @@ class SmartDriveMCPServer:
             res["error"] = "Path is on a different drive mount or escapes drive root"
         return res
 
+    @staticmethod
+    def _compact_git_status(git_status: Dict[str, Any], limit: int = 20) -> Dict[str, Any]:
+        """The counts plus the repositories to act on: uncommitted work first, then unpushed, then unreadable.
+
+        A drive with 289 repositories returned about 50 KB, nearly all of it clean repositories, to the agent that
+        asked whether the drive is healthy.
+        """
+        details = git_status.get("details") or []
+        need = [d for d in details if d.get("is_dirty") or d.get("ahead") or d.get("error")]
+        need.sort(key=lambda d: (not d.get("is_dirty"), not d.get("ahead")))
+        res = dict(git_status, details=need[:limit])
+        if len(need) > limit:
+            res["details_omitted"] = len(need) - limit
+        return res
+
     def handle_ssd_status(self, args: Dict[str, Any]) -> Dict[str, Any]:
         root = self._ensure_root()
         try:
@@ -1404,6 +1425,8 @@ class SmartDriveMCPServer:
             if "mount" in res and isinstance(res["mount"], dict):
                 res["mount"]["source"] = self.root_source
             res["source"] = self.root_source
+            if self._parse_bool(args.get("compact"), default=True):
+                res["git_status"] = self._compact_git_status(res.get("git_status") or {})
             return res
         except Exception as e:
             logger.exception("Error during ssd_status health check: %s", e)
