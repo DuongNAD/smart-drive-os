@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shlex
 import sys
 from typing import Optional
 
 from smart_drive.core.exfat_shield import (
+    _POSIX_ENV_SCRIPT,
     apply_exfat_shield,
     audit_exfat_shield,
     recommend_cache_base,
@@ -15,6 +18,14 @@ from smart_drive.core.exfat_shield import (
 )
 from smart_drive.core.fsinfo import detect_filesystem
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
+
+
+def _profile_command(script: str) -> str:
+    """Adds the script to the profile of the user's shell: zsh, the default on macOS, never reads ~/.bashrc."""
+    shell = os.path.basename(os.environ.get("SHELL", ""))
+    zsh = shell == "zsh" or (not shell and sys.platform == "darwin")
+    line = "source " + shlex.quote(script)
+    return f"echo {shlex.quote(line)} >> {'~/.zshrc' if zsh else '~/.bashrc'}"
 
 
 def cmd_shield(args: argparse.Namespace) -> int:
@@ -84,7 +95,8 @@ def cmd_shield(args: argparse.Namespace) -> int:
             print(f"  ! Skipped exFAT vars (pass --force to override): {', '.join(res['skipped_risk_vars'])}")
         print(f"  Manifest: {res['manifest_path']}")
         if res.get("posix_script"):
-            print(f"  Source in your shell profile: source \"{res['posix_script']}\"")
+            print("  Load it in every new terminal by adding this line to your shell profile:")
+            print(f"    {_profile_command(res['posix_script'])}")
         else:
             print("  Open a new terminal/IDE window for updated user environment variables to take effect.")
         return 0
@@ -104,6 +116,11 @@ def cmd_shield(args: argparse.Namespace) -> int:
     for item in audit["variables"]:
         cur = item["current_value"] or f"(unset -> would set {item['recommended_value']})"
         print(f"{item['var']:<18} {item['status']:<16} {cur}")
+
+    script = os.path.join(audit["target_cache_base"], _POSIX_ENV_SCRIPT)
+    if sys.platform != "win32" and audit["summary"]["unprotected_count"] and os.path.isfile(script):
+        print("\nThe shield was applied, but this terminal has not loaded it. Run once, then open a new terminal:")
+        print(f"  {_profile_command(script)}")
 
     if audit["advisory_risks"]:
         print("\nAdvisory Warnings:")
