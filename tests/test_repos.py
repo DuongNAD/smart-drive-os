@@ -21,10 +21,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List
 from unittest.mock import patch
 
 from smart_drive.cli.main import main
+from smart_drive.core import repos
+from smart_drive.core.fsinfo import FilesystemInfo
 from smart_drive.core.repos import (
     MACHINE,
     PORTABLE,
@@ -406,6 +408,24 @@ class TestCli(_Repos):
             code = main(["repos", str(self.base / "nope"), "--root", str(self.portable)])
         self.assertEqual(code, 2)
         self.assertIn("Not a directory", err.getvalue())
+
+
+class TestSafeDirectoryCommands(unittest.TestCase):
+    paths = ["D:\\a\\one", "D:\\a\\two"]
+
+    def commands(self, version: str, fs_type: str) -> List[str]:
+        volume = FilesystemInfo(path="", fs_type=fs_type, block_size=524288, mount_point="D:\\", source="win32")
+        with patch.object(repos, "detect_filesystem", return_value=volume):
+            return repos.safe_directory_commands(self.paths, version)
+
+    def test_one_line_per_drive_when_git_understands_it(self) -> None:
+        self.assertEqual(self.commands("2.46.0", "exfat"), ['git config --global --add safe.directory "D:/*"'])
+
+    def test_older_git_needs_one_line_per_repository(self) -> None:
+        self.assertEqual(len(self.commands("2.45.1.windows.1", "exfat")), 2)
+
+    def test_a_filesystem_with_owners_is_never_trusted_whole(self) -> None:
+        self.assertEqual(len(self.commands("2.50.0", "ntfs")), 2)
 
 
 if __name__ == "__main__":

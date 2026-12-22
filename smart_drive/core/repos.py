@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from smart_drive.core.fsinfo import detect_filesystem
 from smart_drive.core.git_locks import NO_FSMONITOR
 
 PORTABLE = "portable"
@@ -42,6 +43,9 @@ TOP_LEVEL_PRUNE = frozenset({
 # Cloud-sync drives and folders hold files on demand: `git status` there is slow (it timed out on Google Drive)
 # and can download whole trees. They are left out of the default scan; pass one explicitly to include it.
 CLOUD_NAMES = ("google drive", "my drive", "dropbox", "icloud drive", "icloudrive", "box", "pcloud drive", "mega")
+
+
+_FILESYSTEMS_WITHOUT_OWNERS = frozenset({"exfat", "fat", "fat32", "vfat", "msdos"})
 
 
 def _is_cloud_name(name: str) -> bool:
@@ -247,6 +251,28 @@ def git_version() -> str:
         return ""
     code, out, _ = _git(".", "--version")
     return out.strip().replace("git version ", "") if code == 0 else ""
+
+
+def safe_directory_commands(paths: Sequence[str], version: str) -> List[str]:
+    """The `git config` lines that make git trust these repositories.
+
+    exFAT and FAT store no owner, so git refuses every repository there until it is trusted. Git 2.46 and newer
+    understand `<folder>/*`, and one line per drive covers every clone and worktree on it, later ones too. Older git
+    reads that as a literal path, and on a filesystem with owners the refusal is about that one repository, so both
+    get a line for each repository.
+    """
+    match = re.match(r"(\d+)\.(\d+)", version)
+    wildcard = bool(match) and (int(match.group(1)), int(match.group(2))) >= (2, 46)
+    targets: List[str] = []
+    for path in paths:
+        target = path.replace("\\", "/")
+        if wildcard:
+            volume = detect_filesystem(path)
+            if volume.fs_type in _FILESYSTEMS_WITHOUT_OWNERS and volume.mount_point:
+                target = volume.mount_point.replace("\\", "/").rstrip("/") + "/*"
+        if target not in targets:
+            targets.append(target)
+    return [f'git config --global --add safe.directory "{t}"' for t in targets]
 
 
 def supports_relative_worktrees(version: str) -> bool:

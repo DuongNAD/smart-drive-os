@@ -8,7 +8,15 @@ import os
 import sys
 from typing import Dict, List, Optional
 
-from smart_drive.core.repos import MACHINE, PORTABLE, RepoReport, build_report, default_scan_roots, git_version
+from smart_drive.core.repos import (
+    MACHINE,
+    PORTABLE,
+    RepoReport,
+    build_report,
+    default_scan_roots,
+    git_version,
+    safe_directory_commands,
+)
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
 _PLACE = {PORTABLE: "portable SSD", MACHINE: "this machine"}
@@ -60,8 +68,10 @@ def format_report(report: RepoReport) -> str:
         lines += ["", f"UNREADABLE ({len(report.unreadable)})"]
         for item in report.unreadable:
             lines.append(f"  {item['path']}: {item['error']}")
-            if "dubious ownership" in item["error"]:
-                lines.append(f'    $ git config --global --add safe.directory "{item["path"]}"')
+        untrusted = [item["path"] for item in report.unreadable if "dubious ownership" in item["error"]]
+        if untrusted:
+            lines.append("  git does not trust these folders yet (exFAT stores no owner, or another user made them). If they are yours:")
+            lines += [f"    $ {command}" for command in safe_directory_commands(untrusted, report.git_version)]
 
     lines += ["", "Read-only report: nothing was fetched, changed or deleted."]
     return "\n".join(lines)
