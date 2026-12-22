@@ -19,6 +19,8 @@ import struct
 import sys
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from smart_drive.core.macos import dock_references, launchd_references
+
 try:
     import winreg  # type: ignore[import-not-found]
 except ImportError:  # pragma: no cover - non-Windows platforms
@@ -62,6 +64,7 @@ class SystemRef:
     """A reference from the operating system or an application to a path on disk."""
 
     # "path" | "env" | "service" | "installed_app" | "startup" | "shortcut" | "shortcut_dep" | "uninstaller"
+    # "dock"
     # ("env": an environment variable other than Path, e.g. JAVA_HOME, whose value is an absolute path)
     # ("shortcut_dep": a folder or file a shortcut starts in or passes to its program, not the shortcut's target)
     kind: str
@@ -867,7 +870,15 @@ class SystemRefIndex:
             cls._collect_installed_apps(reg_reader, refs)
             cls._collect_startup_entries(reg_reader, refs)
 
-        # 3. Shortcut (.lnk) files in Start Menu, Desktop, and Taskbar
+        # 3. macOS: what launchd starts and what the user keeps in the Dock. A given `home` stands for the whole
+        #    computer (tests), so the launch agents and daemons outside it are left out then.
+        if sys.platform == "darwin" and reader is None:
+            jobs = launchd_references() if home is None else launchd_references(Path(home), system_dirs=())
+            refs.extend(SystemRef(kind="startup", source=source, target=path) for source, path in jobs)
+            docked = dock_references(None if home is None else Path(home))
+            refs.extend(SystemRef(kind="dock", source=source, target=path) for source, path in docked)
+
+        # 4. Shortcut (.lnk) files in Start Menu, Desktop, and Taskbar
         if sys.platform == "win32" or home is not None or reg_reader is not None or shortcut_roots:
             cls._collect_shortcuts(home, refs, reader=reg_reader, extra_dirs=shortcut_roots)
 
@@ -1165,6 +1176,9 @@ def summarize_system_refs(refs: Sequence[SystemRef]) -> str:
     startups = [r.source for r in refs if r.kind == "startup"]
     for st in dict.fromkeys(startups):
         parts.append(st)
+
+    for docked in dict.fromkeys(r.source for r in refs if r.kind == "dock"):
+        parts.append(docked)
 
     shortcut_count = len({r.source for r in refs if r.kind in ("shortcut", "shortcut_dep")})
     if shortcut_count == 1:
