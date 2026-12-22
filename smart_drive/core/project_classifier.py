@@ -212,7 +212,7 @@ class ProjectClassifier:
 
         # Injectable system reference index
         if system_refs is None:
-            self.system_refs = SystemRefIndex.collect(self.root)
+            self.system_refs = SystemRefIndex.collect(shortcut_roots=[self.root])
         else:
             self.system_refs = system_refs
 
