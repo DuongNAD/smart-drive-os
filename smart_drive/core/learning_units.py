@@ -192,6 +192,15 @@ def get_hotspot_advice(
     return "bundle into an archive or move to NTFS"
 
 
+def _is_tagged_cache(dirpath: str) -> bool:
+    """True when the folder's CACHEDIR.TAG carries the signature of https://bford.info/cachedir/."""
+    try:
+        with open(os.path.join(dirpath, "CACHEDIR.TAG"), "rb") as handle:
+            return handle.read(43) == b"Signature: 8a477f597d28d172789f06886806bc55"
+    except OSError:
+        return False
+
+
 def get_learning_summary(
     drive_root: Union[str, Path],
     db_path: Optional[str] = None,
@@ -220,6 +229,12 @@ def get_learning_summary(
         for dirpath, dirnames, filenames in os.walk(str(root_p)):
             # Prune excluded system dirs
             dirnames[:] = [d for d in dirnames if d.lower() not in excluded_dir_names and not d.startswith("._")]
+
+            # A build or tool cache (cargo target/, .venv, .mypy_cache...) marks itself with this tag. It holds no
+            # lessons, and on a drive with 28 Rust projects walking such trees was most of the time `status` took.
+            if "CACHEDIR.TAG" in filenames and _is_tagged_cache(dirpath):
+                dirnames[:] = []
+                continue
 
             # A unit holds course.json, deck.json or a polaris folder: only directories listing one of those names
             # (in any letter case) need the real check, which is several filesystem calls.

@@ -134,5 +134,19 @@ class TestAutoZonerSizesWithoutStatPerFile(TmpTreeCase):
         self.assertEqual((nominal, slack), (100, CLUSTER - 100))
 
 
+class TestLearningSummarySkipsBuildCaches(TmpTreeCase):
+    def course(self, rel: str) -> None:
+        folder = self.root.joinpath(*rel.split("/"))
+        folder.mkdir(parents=True)
+        (folder / "course.json").write_text("{}", encoding="utf-8")
+
+    def test_a_tagged_cache_is_not_walked_and_an_untagged_folder_is(self) -> None:
+        self.course("app/target/deep/course")
+        self.course("lessons/target/course")
+        (self.root / "app" / "target" / "CACHEDIR.TAG").write_bytes(b"Signature: 8a477f597d28d172789f06886806bc55\n")
+        (self.root / "lessons" / "target" / "CACHEDIR.TAG").write_bytes(b"not the signature\n")
+        self.assertEqual(get_learning_summary(self.root)["aurora_courses"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
