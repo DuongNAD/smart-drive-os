@@ -7,6 +7,18 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- macOS: `organize`, `clean`, `stage` and `bloat` leave a folder alone when a launch agent, a launch daemon or a Dock item uses it, as they do on Windows for services, startup entries and shortcuts. `tests/test_macos_references.py`.
+- macOS: `health` reports the bus, whether the disk is an SSD, its SMART state and TRIM, where macOS says (`diskutil`, `system_profiler`; it does not report TRIM for USB drives). A failing disk is a critical warning. Without a path, `health` checks the SmartDrive it finds, on Linux too. `tests/test_macos_health.py`.
+- macOS: `checkup` counts the large developer caches on the system disk that `offload` can move.
+- Tests: the main commands run on a real exFAT volume with 512 KB clusters mounted by macOS. `tests/test_macos_exfat_drive.py`.
+
+### Fixed
+
+- `projects` / `stage`: shortcuts in the user's home folder protect the project they open again; the drive was searched in its place. `tests/test_project_system_refs.py`.
+- `shield`: on macOS and Linux it prints the command that loads the variables from the profile of the shell in use (`~/.zshrc` for zsh), and says so when a terminal has not loaded them yet. `tests/test_shield_profile.py`.
+
 ## [1.6.0] - 2026-12-22
 
 `status`, `ssd_status`, `repos` and `checkup` on drives with hundreds of repositories, and drives shared between Windows and macOS.
