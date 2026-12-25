@@ -42,7 +42,7 @@ from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
 from smart_drive.core.relink import after_moves, relink
 from smart_drive.indexer.db import DatabaseManager
 from smart_drive.indexer.manager import IndexManager
-from smart_drive.core.root import DriveRootNotFound, find_drive_root
+from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 from smart_drive.mcp.proxy import SmartDriveProxy
 from smart_drive.search.engine import SearchEngine
 from smart_drive.search.parser import apply_size_spec, parse_search_query
@@ -787,22 +787,15 @@ class SmartDriveMCPServer:
         auth_token: Optional[str] = None,
         require_auth: Optional[bool] = None,
     ) -> None:
-        if root:
-            res = find_drive_root(explicit=root)
-            if res:
-                self.root: Optional[str] = res.path
-                self.root_source: Optional[str] = res.source
-            else:
-                self.root = None
-                self.root_source = None
-        else:
-            res = find_drive_root()
-            if res:
-                self.root = res.path
-                self.root_source = res.source
-            else:
-                self.root = None
-                self.root_source = None
+        # A client may start the server before the drive is mounted. Then there is no root yet, and _ensure_root looks
+        # again on the next tool call, so what the server was started with is kept.
+        self._explicit_root = root
+        self.root: Optional[str] = None
+        self.root_source: Optional[str] = None
+        try:
+            self._ensure_root()
+        except DriveRootNotFound as err:
+            logger.warning("No SmartDrive root yet, each tool call looks again: %s", err)
         self.use_content_length_mode = False
         self._raw_stdout: Optional[Any] = None
         self._batch: Optional[List[Dict[str, Any]]] = None  # collects the replies of a JSON-RPC batch
@@ -836,9 +829,15 @@ class SmartDriveMCPServer:
         self._authenticated: bool = not self.require_auth
 
     def _ensure_root(self) -> str:
-        """Ensures that a valid drive root is configured, or raises DriveRootNotFound."""
+        """The drive root. While there is none it is looked for again; once found it stays for the server's lifetime.
+
+        Raises:
+            DriveRootNotFound: If there is still no root, with the resolver's reason.
+        """
         if self.root is None:
-            raise DriveRootNotFound("Could not determine the SmartDrive root. Pass --root <path> or set SMART_DRIVE_ROOT.")
+            found = resolve_drive_root(self._explicit_root)
+            self.root, self.root_source = found.path, found.source
+            logger.info("SmartDrive root found: %s (%s)", found.path, found.source)
         return self.root
 
     def verify_token(self, token: Optional[str]) -> bool:
@@ -866,7 +865,7 @@ class SmartDriveMCPServer:
         - If must_exist and not os.path.exists(target), raises FileNotFoundError.
 
         Raises:
-            DriveRootNotFound: If self.root is None.
+            DriveRootNotFound: If no root can be determined.
             ValueError: If path contains null bytes, is UNC, or escapes self.root.
             FileNotFoundError: If must_exist is True and path does not exist.
         """

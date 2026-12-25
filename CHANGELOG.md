@@ -7,6 +7,11 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- MCP server: a drive mounted after the server started is found on the next tool call. The server looked for it once, when it started, so an app opened before the drive was mounted got "Could not determine the SmartDrive root" from every tool until it was restarted. `tests/test_mcp_late_root.py`.
+- MCP server: when no root is found, the answer and the log give the resolver's reason (the `--root` folder or the one in `SMART_DRIVE_ROOT` does not exist, or several drives qualify) instead of the general sentence.
+
 ## [1.7.0] - 2026-12-22
 
 macOS: what the system uses stays where it is, and `health`, `checkup` and `shield` know the Mac they run on.
