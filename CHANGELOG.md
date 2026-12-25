@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Tests: the suite passes on macOS in any order. `tests/test_fsinfo.py` still expected `health` to know nothing about TRIM there, and in `tests/test_macos_exfat_drive.py` the test that ejects the drive shared it with the others; it now has a disk image of its own, and the `sentinel` test runs `init` itself.
+
 ## [1.7.0] - 2026-12-22
 
 macOS: what the system uses stays where it is, and `health`, `checkup` and `shield` know the Mac they run on.
