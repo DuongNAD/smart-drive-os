@@ -7,6 +7,12 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+## [1.8.0] - 2027-01-01
+
+Move or rename any folder with everything that points at it, and free the space of old build output without touching
+what is in use. Two things to do after the upgrade: run `shield --apply` once more if you used it (the Rust and pnpm
+settings of earlier versions were wrong), and point shortcuts to a launcher in the repository root at `launchers/`.
+
 ### Added
 
 - `gitignore audit` / `ssd_gitignore`: names the file and line where a private key, a token or a password is written inside a file git tracks or would add, such as `jwt.secret` in `application.properties`. The value is never shown. `tests/test_gitignore_safety.py`.
@@ -612,7 +618,8 @@ in the same release.
   for `wow! a!b!c`, and "Goodbye!" and the Python-missing error printed without their `!`. Delayed expansion is now off;
   only the line of `SmartDrive.bat` that shows the drive root switches it on.
 
-[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.7.0...main
+[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.0...main
+[1.8.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.0...v1.5.1
