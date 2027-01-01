@@ -17,6 +17,7 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Changed
 
+- The 24 launchers (`SmartDrive`, `Quick_*`, `Smart_Organize`, `Setup_SSD`) are only in `launchers/`. The repository root held a second copy of each; a shortcut to one of those has to point at `launchers/` now. `tests/test_launchers_and_invariants_tier5.py`.
 - MCP: the server instructions open with when to use which tool (find a file, free a full disk, move a folder, check a `.gitignore`), within the 512 characters Codex leans on and the 2,048 older Claude Code versions keep. They opened with rules for an exFAT drive, so an agent that sees only tool names had no reason to look here. They no longer forbid `grep` inside one project, which the index of names cannot replace. `tests/test_mcp_agent_guidance.py`.
 - `ssd_search`: an empty result has a `hint`: the index holds names and not text, how old it is, and which folders are left out of it, so that "no match" is not taken for "does not exist". `tests/test_mcp_agent_guidance.py`.
 - `stage` / `projects --organize` / `undo` / `organize` / `ssd_auto_organize`: the search index is updated for what moved, was rewritten or was cleaned, and no longer for the whole drive. On an SSD with 398,000 files that walk took 67 s after each `stage`, more than the 60 s Codex gives a tool call. Changes made elsewhere on the drive are picked up by `update` / `ssd_update_index`, as before. `tests/test_indexer.py`, `tests/test_workspace_sync.py`.

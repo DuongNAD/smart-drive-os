@@ -73,7 +73,7 @@ smart-drive organize          # chỉ xem trước: thư mục nào dời đi đ
 smart-drive organize --apply  # đóng coding agent và IDE trước; dời thư mục rồi cập nhật agent, IDE và shortcut
 smart-drive undo --apply      # đổi ý? dời đợt gần nhất về chỗ cũ và relink về đường dẫn gốc
 ```
-`organize` đưa các thư mục rời ở gốc ổ đĩa vào 6 phân vùng chuẩn, phân luồng môn FPTU và giảm cluster slack. `Smart_Organize.bat` / `Smart_Organize.command` / `./Smart_Organize.sh` là bản dẫn dắt từng bước: xem trước dry-run, chờ ứng dụng bận đóng, xác nhận `YES` và hoàn tác 1 phím `U`. Nếu agent đang mở lúc chạy `organize --apply`, hãy thoát agent rồi chọn `[11]` trong menu `SmartDrive.*` hoặc chạy `smart-drive relink`.
+`organize` đưa các thư mục rời ở gốc ổ đĩa vào 6 phân vùng chuẩn, phân luồng môn FPTU và giảm cluster slack. `launchers/Smart_Organize` (`.bat`, `.ps1`, `.command`, `.sh`) là bản dẫn dắt từng bước: xem trước dry-run, chờ ứng dụng bận đóng, xác nhận `YES` và hoàn tác 1 phím `U`. Nếu agent đang mở lúc chạy `organize --apply`, hãy thoát agent rồi chọn `[11]` trong menu `SmartDrive.*` hoặc chạy `smart-drive relink`.
 
 ## Làm Được Gì
 
@@ -275,7 +275,7 @@ Công cụ SQLite FTS5 (`unicode61` + BM25) xử lý truy vấn đa tiêu chí d
 
 </details>
 
-24 launcher portable (`.bat` cho Windows CMD, `.ps1` cho PowerShell, `.command` cho macOS, `.sh` cho Linux/POSIX) nằm ở cả gốc dự án và `launchers/`, không cần Git:
+24 launcher portable (`.bat` cho Windows CMD, `.ps1` cho PowerShell, `.command` cho macOS, `.sh` cho Linux/POSIX) nằm gọn trong thư mục `launchers/`, không cần Git:
 - `SmartDrive.*`: menu TUI đầy đủ, gồm mục `[8]` Relink Agents sau khi dời tay, `[9]` Checkup, `[10]` Smart_Organize và `[11]` Relink theo đợt dời gần nhất.
 - `Smart_Organize.*`: trình dời an toàn có dẫn dắt từng bước: xem trước dry-run, chờ đóng ứng dụng bận, xác nhận `YES`, kiểm tra sau dời và hoàn tác 1 phím `U` (EN/VI). Phần xem trước không ghi gì vào ổ đĩa: nhật ký `.smart_drive/smart-organize.log` chỉ được ghi sau khi bạn xác nhận bằng `YES`.
 - `Quick_Search.*`, `Quick_Clean.*`, `Quick_Audit.*`: nhập từ khóa tìm kiếm tức thì bằng SQLite FTS5; xem trước file rác (dry-run) rồi xác nhận xóa Tier 1; thống kê dung lượng và đo lãng phí cluster slack.
@@ -288,7 +288,7 @@ Công cụ SQLite FTS5 (`unicode61` + BM25) xử lý truy vấn đa tiêu chí d
 <details>
 <summary>Cấu hình mẫu (Profiles): init và các launcher Setup_SSD</summary>
 
-Chạy `Setup_SSD.bat` / `Setup_SSD.ps1` (Windows), `Setup_SSD.command` (macOS), `./Setup_SSD.sh` (Linux) hoặc `smart-drive init --profile <tên>`; chỉ một chạm là tạo các thư mục phân vùng, cài khiên bảo vệ và gieo chỉ mục FTS5. Chọn một trong 5 cấu hình mẫu:
+Trong `launchers/`, chạy `Setup_SSD.bat` / `Setup_SSD.ps1` (Windows), `Setup_SSD.command` (macOS), `Setup_SSD.sh` (Linux), hoặc dùng `smart-drive init --profile <tên>`; chỉ một chạm là tạo các thư mục phân vùng, cài khiên bảo vệ và gieo chỉ mục FTS5. Chọn một trong 5 cấu hình mẫu:
 ```bash
 python -m smart_drive init --profile workstation-hybrid
 python -m smart_drive init --profile ai-developer

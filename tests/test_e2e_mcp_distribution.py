@@ -487,7 +487,7 @@ class TestTier1FeatureCoverage(BaseE2ETestCase):
     # --- R4: Portable Launcher Scripts & Environment Check ---
 
     def test_r4_portable_launchers_exist_in_distribution(self) -> None:
-        """R4: Complete portable launcher matrix exists in launchers/ and project root."""
+        """R4: Complete portable launcher matrix exists in launchers/."""
         base_names = ["Setup_SSD", "Quick_Audit", "Quick_Clean", "Quick_Search", "SmartDrive"]
         extensions = [".bat", ".ps1", ".command", ".sh"]
         expected_launchers = [f"{name}{ext}" for name in base_names for ext in extensions]
@@ -500,12 +500,6 @@ class TestTier1FeatureCoverage(BaseE2ETestCase):
             launcher_path = launchers_dir / fname
             self.assertTrue(launcher_path.is_file(), f"Launcher {fname} must exist in launchers/")
             self.assertGreater(launcher_path.stat().st_size, 50, f"Launcher {fname} must not be empty")
-
-        # Verify all 20 scripts mirrored at project root
-        for fname in expected_launchers:
-            root_launcher_path = PROJECT_ROOT / fname
-            self.assertTrue(root_launcher_path.is_file(), f"Launcher {fname} must exist at project root")
-            self.assertGreater(root_launcher_path.stat().st_size, 50, f"Launcher {fname} at root must not be empty")
 
     def test_r4_launcher_scripts_environment_and_python_check(self) -> None:
         """R4: Launcher scripts implement the 5-Tier Self-Environment Check."""

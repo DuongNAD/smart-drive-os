@@ -37,7 +37,7 @@ from tests.test_launchers_and_invariants_tier5 import (
 )
 
 BAT_NAMES = [f"{base}.bat" for base in EXPECTED_LAUNCHER_BASES]
-BAT_PATHS = [folder / name for folder in (REPO_ROOT, LAUNCHERS_DIR) for name in BAT_NAMES]
+BAT_PATHS = [LAUNCHERS_DIR / name for name in BAT_NAMES]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -170,10 +170,10 @@ class TestBatchTextScanner(unittest.TestCase):
 
 
 class TestBatchFilesAreSafeForCmd(unittest.TestCase):
-    """Reads the 12 .bat files (root and launchers/) the way cmd.exe will."""
+    """Reads the 6 .bat files the way cmd.exe will."""
 
     def test_the_launchers_to_check_are_all_there(self):
-        self.assertEqual(len(BAT_PATHS), 12)
+        self.assertEqual(len(BAT_PATHS), 6)
         for path in BAT_PATHS:
             self.assertTrue(path.is_file(), f"missing {path}")
 

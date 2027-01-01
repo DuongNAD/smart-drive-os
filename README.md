@@ -74,7 +74,7 @@ smart-drive organize          # preview only: what moves where, which folders st
 smart-drive organize --apply  # close your coding agents and IDEs first; moves, then relinks agents, IDEs and shortcuts
 smart-drive undo --apply      # changed your mind? moves the latest batch back and relinks to the original paths
 ```
-`organize` sorts the loose folders in the drive root into the 6 taxonomies, routes coursework and rebalances slack. `Smart_Organize.bat` / `Smart_Organize.command` / `./Smart_Organize.sh` is the guided version: dry-run preview, busy-app wait, `YES` confirmation and a 1-key `U` undo. If an agent was open while `organize --apply` ran, quit it, then pick `[11]` in the `SmartDrive.*` menu or run `smart-drive relink`.
+`organize` sorts the loose folders in the drive root into the 6 taxonomies, routes coursework and rebalances slack. `launchers/Smart_Organize` (`.bat`, `.ps1`, `.command`, `.sh`) is the guided version: dry-run preview, busy-app wait, `YES` confirmation and a 1-key `U` undo. If an agent was open while `organize --apply` ran, quit it, then pick `[11]` in the `SmartDrive.*` menu or run `smart-drive relink`.
 
 ## What it does
 
@@ -276,7 +276,7 @@ The SQLite FTS5 engine (`unicode61` + BM25) executes multi-criteria queries in <
 
 </details>
 
-All 24 portable launchers (`.bat` for Windows CMD, `.ps1` for PowerShell, `.command` for macOS, `.sh` for Linux/POSIX) sit in both the repo root and `launchers/`, and need no Git:
+All 24 portable launchers (`.bat` for Windows CMD, `.ps1` for PowerShell, `.command` for macOS, `.sh` for Linux/POSIX) are in the `launchers/` folder, and need no Git:
 - `SmartDrive.*`: the full interactive menu, including `[8]` Relink Agents after hand moves, `[9]` Checkup, `[10]` Safe Guided Organizer and `[11]` Relink to the latest move.
 - `Smart_Organize.*`: the guided organizer with a step-by-step dry-run preview, busy-app wait, `YES` confirmation, post-move verification and 1-key `U` undo (EN/VI). The preview writes nothing to the drive: `.smart_drive/smart-organize.log` is written once you confirm with `YES`.
 - `Quick_Search.*`, `Quick_Clean.*`, `Quick_Audit.*`: an instant interactive FTS5 search prompt, a dry-run junk preview followed by a confirmed Tier 1 deletion, and an instant storage breakdown and cluster slack audit.
@@ -289,7 +289,7 @@ All 24 portable launchers (`.bat` for Windows CMD, `.ps1` for PowerShell, `.comm
 <details>
 <summary>Drive profiles: init and the Setup_SSD launchers</summary>
 
-Run `Setup_SSD.bat` / `Setup_SSD.ps1` (Windows), `Setup_SSD.command` (macOS), `./Setup_SSD.sh` (Linux), or `smart-drive init --profile <name>`; in one touch it creates the taxonomy folders, installs the anti-indexing shield and seeds the FTS5 database. Pick one of the 5 profiles:
+In `launchers/`, run `Setup_SSD.bat` / `Setup_SSD.ps1` (Windows), `Setup_SSD.command` (macOS) or `Setup_SSD.sh` (Linux), or use `smart-drive init --profile <name>`; in one touch it creates the taxonomy folders, installs the anti-indexing shield and seeds the FTS5 database. Pick one of the 5 profiles:
 ```bash
 python -m smart_drive init --profile workstation-hybrid
 python -m smart_drive init --profile ai-developer

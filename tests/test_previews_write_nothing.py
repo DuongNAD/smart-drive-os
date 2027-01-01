@@ -623,14 +623,13 @@ class TestOrganizeLog(SmartDriveTestCase):
 
 class TestTheDocsSayWhatTheOrganizerWrites(unittest.TestCase):
     def test_the_launchers_say_the_selftest_writes_nothing_and_the_log_waits_for_the_moves(self) -> None:
-        for folder in (ROOT, ROOT / "launchers"):
-            for extension in ("bat", "ps1", "command", "sh"):
-                path = folder / f"Smart_Organize.{extension}"
-                with self.subTest(launcher=path.relative_to(ROOT).as_posix()):
-                    text = path.read_text(encoding="utf-8")
-                    self.assertIn("SD_SELFTEST=1 (writes nothing)", text)
-                    self.assertIn("once the moves are confirmed", text)
-                    self.assertNotIn("read-only SD_SELFTEST", text)
+        for extension in ("bat", "ps1", "command", "sh"):
+            path = ROOT / "launchers" / f"Smart_Organize.{extension}"
+            with self.subTest(launcher=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("SD_SELFTEST=1 (writes nothing)", text)
+                self.assertIn("once the moves are confirmed", text)
+                self.assertNotIn("read-only SD_SELFTEST", text)
 
     def test_both_readmes_say_the_preview_writes_nothing_and_when_the_log_is_written(self) -> None:
         for name in ("README.md", "README_VN.md"):

@@ -1,7 +1,7 @@
 """tests.test_launchers_and_invariants_tier5 - White-Box Adversarial Stress Suite for Launchers & Core Invariants.
 
 Tier 5 Empirical Challenger Suite:
-1. Complete inventory and mirror synchronization of all 20 launcher scripts in `launchers/` and root.
+1. Complete inventory of all 24 launcher scripts in `launchers/`, and none in the repository root.
 2. Python version check logic boundary validation (Python 3.8 rejection banner vs Python 3.9+ acceptance).
 3. Zero hardcoded machine-specific usernames or home directory paths.
 4. `PYTHONDONTWRITEBYTECODE=1` cluster slack defense verification and empirical bytecode suppression test.
@@ -81,29 +81,20 @@ ALL_20_LAUNCHER_NAMES = ALL_24_LAUNCHER_NAMES
 
 
 class TestLauncherInventoryAndSynchronization(unittest.TestCase):
-    """Verifies that all 24 launchers exist in both launchers/ and repository root and are synchronized."""
+    """Verifies that all 24 launchers exist in launchers/, and only there."""
 
     def test_launcher_inventory_count_and_presence(self):
-        """All 24 launcher scripts must exist in launchers/ and root with non-zero size."""
+        """All 24 launcher scripts must exist in launchers/ with non-zero size."""
         self.assertEqual(len(ALL_24_LAUNCHER_NAMES), 24)
         for name in ALL_24_LAUNCHER_NAMES:
             launcher_path = LAUNCHERS_DIR / name
-            root_path = REPO_ROOT / name
             self.assertTrue(launcher_path.is_file(), f"Missing launcher script: {launcher_path}")
-            self.assertTrue(root_path.is_file(), f"Missing root launcher script: {root_path}")
             self.assertGreater(launcher_path.stat().st_size, 0, f"Empty launcher script: {launcher_path}")
-            self.assertGreater(root_path.stat().st_size, 0, f"Empty root launcher script: {root_path}")
 
-    def test_root_and_launcher_files_content_identical(self):
-        """Root scripts and launchers/ scripts must be byte-for-byte identical in content."""
-        for name in ALL_20_LAUNCHER_NAMES:
-            launcher_path = LAUNCHERS_DIR / name
-            root_path = REPO_ROOT / name
-            # Bytes, not text: the line endings belong to the file (.gitattributes sets them per extension).
-            self.assertTrue(
-                launcher_path.read_bytes() == root_path.read_bytes(),
-                f"Mismatch between {launcher_path} and {root_path}",
-            )
+    def test_no_script_lies_in_the_repository_root(self):
+        """The root held a second copy of all 24: a wall of files in front of the README, and every fix made twice."""
+        loose = [p.name for p in REPO_ROOT.iterdir() if p.is_file() and p.suffix.lower() in (*EXPECTED_EXTENSIONS, ".exe")]
+        self.assertEqual(loose, [], "launchers belong in launchers/")
 
     def test_launcher_script_headers_and_entrypoints(self):
         """Shell scripts must have valid shebangs, bat scripts have @echo off, ps1 have UTF-8 declarations."""
@@ -131,7 +122,7 @@ class TestLauncherInventoryAndSynchronization(unittest.TestCase):
         a check mark turns into a curly quote that ends a string early, and the whole script fails to parse."""
         for name in ALL_20_LAUNCHER_NAMES:
             if name.endswith(".ps1"):
-                for path in (LAUNCHERS_DIR / name, REPO_ROOT / name):
+                for path in (LAUNCHERS_DIR / name,):
                     raw = path.read_bytes()
                     self.assertTrue(
                         raw.isascii() or raw.startswith(b"\xef\xbb\xbf"),
@@ -145,7 +136,7 @@ class TestLauncherInventoryAndSynchronization(unittest.TestCase):
             str(path)
             for name in ALL_20_LAUNCHER_NAMES
             if name.endswith(".ps1")
-            for path in (LAUNCHERS_DIR / name, REPO_ROOT / name)
+            for path in (LAUNCHERS_DIR / name,)
         ]
         quoted = ", ".join("'" + path.replace("'", "''") + "'" for path in paths)
         command = (
@@ -177,7 +168,7 @@ class TestLauncherSecurityAndHardcodedPaths(unittest.TestCase):
     def test_zero_machine_specific_paths_in_all_launchers(self):
         """Ensure no launcher contains machine-specific absolute paths or developer usernames."""
         for name in ALL_20_LAUNCHER_NAMES:
-            for path in [LAUNCHERS_DIR / name, REPO_ROOT / name]:
+            for path in [LAUNCHERS_DIR / name]:
                 content = path.read_text(encoding="utf-8")
                 for pattern in self.FORBIDDEN_PATH_PATTERNS:
                     match = pattern.search(content)
@@ -405,7 +396,7 @@ class TestLauncherPythonVersionCheck(unittest.TestCase):
             test_targets = [
                 LAUNCHERS_DIR / "Quick_Audit.sh",
                 LAUNCHERS_DIR / "SmartDrive.sh",
-                REPO_ROOT / "Quick_Clean.sh",
+                LAUNCHERS_DIR / "Quick_Clean.sh",
             ]
 
             for script in test_targets:
@@ -433,7 +424,7 @@ class TestLauncherBytecodeAndSlackDefense(unittest.TestCase):
     """Stress-tests the PYTHONDONTWRITEBYTECODE=1 invariant protecting exFAT from 512KB cluster slack."""
 
     def test_all_launchers_export_pythondontwritebytecode(self):
-        """Every single launcher across launchers/ and root must set PYTHONDONTWRITEBYTECODE=1."""
+        """Every single launcher must set PYTHONDONTWRITEBYTECODE=1."""
         for name in ALL_20_LAUNCHER_NAMES:
             content = (LAUNCHERS_DIR / name).read_text(encoding="utf-8")
             self.assertIn(
