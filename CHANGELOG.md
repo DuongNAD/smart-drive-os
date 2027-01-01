@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+## [1.8.1] - 2027-01-01
+
+Upgrade before you copy a command that `bloat` prints: in 1.8.0 and earlier it could delete far more than the preview showed.
+
 ### Fixed
 
 - `bloat --clean` / `bloat --compress`: the command a preview prints for the real run keeps the folder, `--root`, `--kind`, `--min-mb` and `--older-than` of that preview. It was always `smart-drive bloat --clean --apply`, which deletes on the whole drive: after a preview of 11 Rust build folders (3.25 GB) it would have deleted 62 items (44.73 GB), `node_modules` and virtualenvs among them. It stands on a line of its own, and is left out when there is nothing to delete. `tests/test_bloat_scanner.py`, `tests/test_target_compress.py`.
@@ -623,7 +627,8 @@ in the same release.
   for `wow! a!b!c`, and "Goodbye!" and the Python-missing error printed without their `!`. Delayed expansion is now off;
   only the line of `SmartDrive.bat` that shows the drive root switches it on.
 
-[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.0...main
+[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.1...main
+[1.8.1]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.5.1...v1.6.0
