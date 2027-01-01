@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import Any, Dict, List, Optional
 
@@ -46,7 +47,24 @@ def cmd_bloat(args: argparse.Namespace) -> int:
     apply_mode = bool(getattr(args, "apply", False))
     as_json = bool(getattr(args, "json", False))
 
-    scanner = BloatScanner(root, kinds=kinds, min_physical_bytes=min_physical_bytes)
+    start_dir: Optional[str] = getattr(args, "path", None)
+    if start_dir:
+        start_dir = os.path.abspath(start_dir if os.path.isabs(start_dir) else os.path.join(root, start_dir))
+        if not os.path.isdir(start_dir):
+            sys.stderr.write(f"No such folder: {start_dir}\n")
+            return 2
+
+    try:
+        scanner = BloatScanner(
+            root,
+            kinds=kinds,
+            min_physical_bytes=min_physical_bytes,
+            min_idle_days=float(getattr(args, "older_than", 0.0) or 0.0),
+            start_dir=start_dir,
+        )
+    except ValueError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 2
     report = scanner.scan()
 
     clean_result: Optional[Dict[str, Any]] = None
@@ -65,14 +83,14 @@ def cmd_bloat(args: argparse.Namespace) -> int:
     findings = report["findings"]
     worktrees = report["linked_worktrees"]
 
-    print(f"\nSmartDrive-OS Dev-Artifact Bloat Report: {root}")
+    print(f"\nSmartDrive-OS Dev-Artifact Bloat Report: {report['scanned']}")
     print(f"Filesystem: {report['filesystem']['display_name']} (cluster {cluster_lbl})")
     print("-" * 86)
 
     if not findings:
         print("No matching dev-artifact bloat trees found.")
     else:
-        print(f"{'Kind':<16} {'Physical':>10} {'Logical':>10} {'Slack':>7} {'Status':<22} Path")
+        print(f"{'Kind':<16} {'Physical':>10} {'Logical':>10} {'Slack':>7} {'Idle':>6} {'Status':<22} Path")
         print("-" * 86)
         for item in findings:
             status = "RECLAIMABLE" if item["reclaimable"] else f"BLOCKED:{item['blocked_reason']}"
@@ -81,6 +99,7 @@ def cmd_bloat(args: argparse.Namespace) -> int:
                 f"{_fmt_size(item['total_physical_bytes']):>10} "
                 f"{_fmt_size(item['nominal_bytes']):>10} "
                 f"{item['slack_percentage']:>6.1f}% "
+                f"{'?' if item['idle_days'] is None else str(item['idle_days']) + 'd':>6} "
                 f"{status:<22} "
                 f"{item['rel_path']}"
             )
@@ -100,7 +119,7 @@ def cmd_bloat(args: argparse.Namespace) -> int:
     if worktrees:
         print(f"\nLinked Git Worktrees ({len(worktrees)} found, advisory only):")
         for wt in worktrees:
-            dirty_tag = "DIRTY" if wt["is_dirty"] else "clean"
+            dirty_tag = "not checked" if wt["is_dirty"] is None else "DIRTY" if wt["is_dirty"] else "clean"
             art_tag = " [has build artifacts]" if wt["has_build_artifacts"] else ""
             print(f"  - [{dirty_tag}] {wt['rel_path']} ({wt['branch']}){art_tag}")
 

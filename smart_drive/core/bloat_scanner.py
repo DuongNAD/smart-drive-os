@@ -9,16 +9,22 @@ Reports both file cluster allocation and exFAT directory-cluster allocation over
 volume's real cluster size, detects linked git worktrees, enforces MCP/process/system/git
 safety guards before marking any item reclaimable, and stays 100% read-only unless
 `purge_bloat(..., dry_run=False)` is explicitly requested.
+
+Each item says how long its project has been idle, and `min_idle_days` keeps the ones in use. A tree that another folder
+reaches through a link (a git worktree whose node_modules points at the main checkout's) is never reclaimable: deleting
+it would break that folder too.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from datetime import datetime
 import os
 import shutil
 import stat
 import subprocess
 import sys
+import time
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from smart_drive.core.config import (
@@ -93,6 +99,8 @@ _NON_BLOCKING_ANCESTORS: FrozenSet[str] = frozenset({
     "downloads",
 })
 
+_SECONDS_PER_DAY = 86_400
+
 _CACHE_TAG_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
 _GIT_ENV_UNSET = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
 
@@ -142,10 +150,61 @@ def _parse_linked_worktree_gitdir(dot_git_file: str) -> Optional[str]:
     return None
 
 
-def _inspect_worktree_git(wt_path: str) -> Tuple[str, bool]:
+def _is_link(entry: "os.DirEntry[str]") -> bool:
+    """True for a symlink and for a Windows junction, which `is_symlink` does not count."""
+    if entry.is_symlink():
+        return True
+    if sys.platform != "win32":
+        return False
+    tag = getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0)
+    return tag == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+
+
+def _git_dir_of(work_tree: str) -> Optional[str]:
+    """The .git folder of a work tree, shared by all its worktrees when it is a linked one. None when unreadable."""
+    dot_git = os.path.join(work_tree, ".git")
+    if os.path.isdir(dot_git):
+        return dot_git
+    linked = _parse_linked_worktree_gitdir(dot_git)
+    if linked is None:
+        return None
+    # <common>/worktrees/<name>
+    own = os.path.normpath(linked if os.path.isabs(linked) else os.path.join(work_tree, linked))
+    common = os.path.dirname(os.path.dirname(own))
+    return common if os.path.isdir(common) else None
+
+
+def _sibling_work_trees(work_tree: str) -> List[str]:
+    """Every other work tree of the same repository that is on the disk: the main one and the linked ones."""
+    common = _git_dir_of(work_tree)
+    if common is None:
+        return []
+    found: List[str] = []
+    if os.path.basename(common) == ".git":
+        found.append(os.path.dirname(common))
+    registry = os.path.join(common, "worktrees")
+    try:
+        names = os.listdir(registry)
+    except OSError:
+        names = []
+    for name in names:
+        try:
+            with open(os.path.join(registry, name, "gitdir"), encoding="utf-8", errors="replace") as handle:
+                pointer = handle.readline(4096).strip()
+        except OSError:
+            continue
+        if pointer:
+            full = pointer if os.path.isabs(pointer) else os.path.join(registry, name, pointer)
+            found.append(os.path.dirname(os.path.normpath(full)))
+    own = _norm_abs_case(work_tree)
+    return [path for path in found if _norm_abs_case(path) != own and os.path.isdir(path)]
+
+
+def _inspect_worktree_git(wt_path: str) -> Tuple[str, Optional[bool]]:
+    """(branch, whether it has uncommitted changes); None when git could not say, which is not the same as clean."""
     git = shutil.which("git")
     if not git:
-        return "unknown", False
+        return "unknown", None
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_UNSET}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
     try:
@@ -159,9 +218,9 @@ def _inspect_worktree_git(wt_path: str) -> Tuple[str, bool]:
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return "unknown", False
+        return "unknown", None
     if res.returncode != 0:
-        return "unknown", False
+        return "unknown", None
     lines = [ln for ln in res.stdout.splitlines() if ln.strip()]
     branch = "unknown"
     if lines and lines[0].startswith("## "):
@@ -199,6 +258,23 @@ def _git_tracks_dir(parent_repo_root: str, target_dir: str) -> Optional[bool]:
 
 def measure_bloat_tree(path: str, cluster_size: int) -> Tuple[int, int, int, int]:
     """Measures (file_count, dir_count, nominal_bytes, file_allocated_bytes) without following symlinks."""
+    return _measure_tree(path, cluster_size)[:4]
+
+
+def _mtime(path: str) -> float:
+    """When `path` was last written, 0.0 when that cannot be read."""
+    try:
+        return os.stat(_win32_long_path(path)).st_mtime
+    except OSError:
+        return 0.0
+
+
+def _measure_tree(path: str, cluster_size: int) -> Tuple[int, int, int, int, float]:
+    """`measure_bloat_tree` and, last, when the tree was last written: its newest file, or the folder itself.
+
+    The folder counts because npm unpacks packages with the date 1985, and only the folder shows the install.
+    """
+    newest = _mtime(path)
     file_count = 0
     dir_count = 0
     nominal_bytes = 0
@@ -217,7 +293,9 @@ def measure_bloat_tree(path: str, cluster_size: int) -> Tuple[int, int, int, int
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
-                            sz = entry.stat(follow_symlinks=False).st_size
+                            info = entry.stat(follow_symlinks=False)
+                            sz = info.st_size
+                            newest = max(newest, info.st_mtime)
                             file_count += 1
                             nominal_bytes += sz
                             if sz > 0 and cluster_size > 0:
@@ -227,7 +305,7 @@ def measure_bloat_tree(path: str, cluster_size: int) -> Tuple[int, int, int, int
         except OSError:
             continue
 
-    return file_count, dir_count, nominal_bytes, allocated_bytes
+    return file_count, dir_count, nominal_bytes, allocated_bytes, newest
 
 
 @dataclass
@@ -250,6 +328,8 @@ class BloatFinding:
     blocked_reason: Optional[str]
     detail: str
     rebuild_hint: str
+    last_activity: Optional[str] = None  # date the tree was written or its project worked on, None when unknown
+    idle_days: Optional[int] = None  # whole days since then
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -263,7 +343,7 @@ class LinkedWorktreeInfo:
     rel_path: str
     git_common_dir: str
     branch: str
-    is_dirty: bool
+    is_dirty: Optional[bool]  # None when git could not check it
     has_build_artifacts: bool
     hint: str
 
@@ -283,8 +363,24 @@ class BloatScanner:
         system_refs: Optional[SystemRefIndex] = None,
         mcp_paths: Optional[Iterable[str]] = None,
         running_exes: Optional[Iterable[str]] = None,
+        min_idle_days: float = 0,
+        start_dir: Optional[str] = None,
     ) -> None:
+        """
+        Args:
+            root: the drive or folder whose protections apply; paths are reported relative to it.
+            min_idle_days: keep an item (reason "recent") whose project was worked on in the last that many days.
+            start_dir: look only below this folder of `root`. What protects an item above it still does.
+        """
         self.root = os.path.realpath(os.path.abspath(root))
+        self.start_dir = os.path.realpath(os.path.abspath(start_dir)) if start_dir else self.root
+        root_norm = _norm_abs_case(self.root)
+        if not (_norm_abs_case(self.start_dir) + os.sep).startswith(root_norm.rstrip(os.sep) + os.sep):
+            raise ValueError(f"Directory '{start_dir}' is outside '{root}'")
+        self.min_idle_days = max(0.0, float(min_idle_days))
+        self._now = time.time()
+        # Real path of what a link found on the way points at -> where the link is
+        self._links: Dict[str, str] = {}
         self.fs_info = detect_filesystem(self.root)
         if cluster_size is None:
             self.cluster_size, self.cluster_size_source = slack_cluster(self.fs_info)
@@ -406,9 +502,70 @@ class BloatScanner:
 
         return True, None, "Untracked and safe to reclaim"
 
+    def _last_activity(self, path: str, newest_in_tree: float) -> float:
+        """When the tree was last written or its project last worked on, whichever is later; 0.0 when unknown.
+
+        Dependencies are installed once and used for months, so their own dates say little: the files beside them
+        (the manifest, the lock file) and the last commit or checkout of the repository count too.
+        """
+        latest = newest_in_tree
+        project = os.path.dirname(path)
+        try:
+            with os.scandir(_win32_long_path(project)) as it:
+                for entry in it:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            latest = max(latest, entry.stat(follow_symlinks=False).st_mtime)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        git_root = self._enclosing_git_root(project)
+        if git_root is not None:
+            dot_git = os.path.join(git_root, ".git")
+            if os.path.isfile(dot_git):
+                linked = _parse_linked_worktree_gitdir(dot_git)
+                dot_git = os.path.join(git_root, linked) if linked else dot_git
+            latest = max(latest, _mtime(os.path.join(dot_git, "logs", "HEAD")))
+        return latest
+
+    def _linked_from(self, path: str) -> Optional[str]:
+        """Another folder that reaches `path`, or something in it, through a link. None when there is none."""
+        real = _norm_abs_case(path)
+        for target, link in self._links.items():
+            if target == real or target.startswith(real + os.sep):
+                return link
+        # The other worktrees of the repository may lie outside the folder that was scanned
+        git_root = self._enclosing_git_root(os.path.dirname(path))
+        if git_root is not None:
+            inside = os.path.relpath(path, git_root)
+            for work_tree in _sibling_work_trees(git_root):
+                candidate = os.path.join(work_tree, inside)
+                if os.path.exists(candidate) and _norm_abs_case(candidate) == real:
+                    return candidate
+        return None
+
+    def _block_if_used(self, finding: BloatFinding) -> None:
+        """Keeps an item that is otherwise reclaimable when another folder links to it or its project is in use."""
+        if not finding.reclaimable:
+            return
+        link = self._linked_from(finding.path)
+        if link is not None:
+            finding.reclaimable = False
+            finding.blocked_reason = "shared"
+            finding.detail = f"Also used through a link from {link}: deleting it would break that folder too"
+        elif self.min_idle_days and (finding.idle_days is None or finding.idle_days < self.min_idle_days):
+            finding.reclaimable = False
+            finding.blocked_reason = "recent"
+            finding.detail = (
+                f"Worked on {finding.last_activity}, less than {self.min_idle_days:g} day(s) ago"
+                if finding.last_activity
+                else "When it was last used could not be read"
+            )
+
     def _make_finding(self, path: str, kind: str) -> Optional[BloatFinding]:
         rel = os.path.relpath(path, self.root).replace("\\", "/")
-        files, dirs, nominal, file_alloc = measure_bloat_tree(path, self.cluster_size)
+        files, dirs, nominal, file_alloc, newest = _measure_tree(path, self.cluster_size)
         dir_alloc = dirs * self.cluster_size
         total_phys = file_alloc + dir_alloc
         if total_phys < self.min_physical_bytes:
@@ -416,6 +573,7 @@ class BloatScanner:
         slack = max(0, total_phys - nominal)
         slack_pct = round((slack / total_phys * 100.0), 2) if total_phys > 0 else 0.0
         reclaimable, blocked_reason, detail = self._evaluate_safety(path, rel)
+        activity = self._last_activity(path, newest)
         return BloatFinding(
             path=os.path.abspath(path),
             rel_path=rel,
@@ -433,6 +591,8 @@ class BloatScanner:
             blocked_reason=blocked_reason,
             detail=detail,
             rebuild_hint=_KIND_REBUILD_HINTS.get(kind, ""),
+            last_activity=datetime.fromtimestamp(activity).strftime("%Y-%m-%d") if activity > 0 else None,
+            idle_days=int(max(0.0, self._now - activity) // _SECONDS_PER_DAY) if activity > 0 else None,
         )
 
     def _collect_rust_target_findings(self, target_dir: str, out: List[BloatFinding], depth: int = 0) -> None:
@@ -505,34 +665,62 @@ class BloatScanner:
                 return "rust-target"
         return None
 
-    def scan(self) -> Dict[str, Any]:
-        """Runs a single pruned tree walk returning bloat findings and linked worktree advisories."""
-        findings: List[BloatFinding] = []
-        raw_worktrees: List[Tuple[str, str, str, str, bool]] = []
+    def _note_link(self, entry: "os.DirEntry[str]") -> None:
+        """Remembers what a link on the way points at; `_linked_from` asks for it when the walk is done."""
+        target = _norm_abs_case(entry.path)
+        self._links.setdefault(target, entry.path)
 
-        stack: List[Tuple[str, Set[str]]] = []
-        # Seed immediate entries of self.root cleanly
+    def _seed(self) -> List[Tuple[str, Set[str]]]:
+        """The folders the walk starts from, each with the lowercase names of the files beside it."""
+        if self.start_dir != self.root:
+            # Below a node_modules or in .git nothing stands on its own: the whole tree is one item, or none
+            above = self.root
+            names = os.path.relpath(self.start_dir, self.root).split(os.sep)
+            for depth, name in enumerate(names):
+                files = self._file_names(above)
+                above = os.path.join(above, name)
+                if name.lower() in _WALK_PRUNE_DIRS:
+                    return []
+                if depth < len(names) - 1:
+                    rel = os.path.relpath(above, self.root).replace("\\", "/")
+                    if self._classify_dir(above, name, rel, files) is not None:
+                        return []
+            return [(self.start_dir, files)]
+
         try:
             with os.scandir(_win32_long_path(self.root)) as it:
                 root_entries = list(it)
         except OSError:
-            root_entries = []
-
-        root_files_lower = {
-            e.name.lower()
-            for e in root_entries
-            if not e.is_symlink() and e.is_file(follow_symlinks=False)
-        }
+            return []
+        root_files_lower = self._file_names(self.root)
+        seeds: List[Tuple[str, Set[str]]] = []
         for e in root_entries:
             try:
-                if e.is_symlink() or not e.is_dir(follow_symlinks=False):
+                if _is_link(e):
+                    self._note_link(e)
                     continue
-                if e.name.lower() in _WALK_PRUNE_DIRS:
+                if not e.is_dir(follow_symlinks=False) or e.name.lower() in _WALK_PRUNE_DIRS:
                     continue
-                stack.append((e.path, root_files_lower))
+                seeds.append((e.path, root_files_lower))
             except OSError:
                 continue
+        return seeds
 
+    @staticmethod
+    def _file_names(folder: str) -> Set[str]:
+        """Lowercase names of the files directly in `folder`, links left out."""
+        try:
+            with os.scandir(_win32_long_path(folder)) as it:
+                return {e.name.lower() for e in it if e.is_file(follow_symlinks=False)}
+        except OSError:
+            return set()
+
+    def scan(self) -> Dict[str, Any]:
+        """Runs a single pruned tree walk returning bloat findings and linked worktree advisories."""
+        findings: List[BloatFinding] = []
+        raw_worktrees: List[Tuple[str, str, str, str, Optional[bool]]] = []
+
+        stack = self._seed()
         while stack:
             curr_dir, parent_files_lower = stack.pop()
             dir_name = os.path.basename(curr_dir)
@@ -561,7 +749,8 @@ class BloatScanner:
             dot_git_file: Optional[str] = None
             for e in entries:
                 try:
-                    if e.is_symlink():
+                    if _is_link(e):
+                        self._note_link(e)
                         continue
                     if e.is_file(follow_symlinks=False):
                         nl = e.name.lower()
@@ -583,6 +772,9 @@ class BloatScanner:
             for sub in subdirs:
                 stack.append((sub, curr_files_lower))
 
+        # Only now is every link on the way known
+        for finding in findings:
+            self._block_if_used(finding)
         findings.sort(key=lambda f: f.total_physical_bytes, reverse=True)
 
         finding_paths_norm = [_norm_abs_case(f.path) for f in findings]
@@ -590,11 +782,15 @@ class BloatScanner:
         for wt_dir, wt_rel, common_dir, branch, dirty in sorted(raw_worktrees, key=lambda x: x[1].lower()):
             wt_prefix = _norm_abs_case(wt_dir) + os.sep
             has_artifacts = any(fp.startswith(wt_prefix) for fp in finding_paths_norm)
-            hint = (
-                f"Dirty ({branch}) — inspect changes before removing"
-                if dirty
-                else f"Clean linked worktree ({branch}) — remove with 'git worktree remove \"{wt_dir}\"'"
-            )
+            if dirty is None:
+                hint = (
+                    "Not checked: git cannot read this worktree (its repository moved, or another system made it). "
+                    "It may hold uncommitted work — open it from its main repository before removing"
+                )
+            elif dirty:
+                hint = f"Dirty ({branch}) — inspect changes before removing"
+            else:
+                hint = f"Clean linked worktree ({branch}) — remove with 'git worktree remove \"{wt_dir}\"'"
             worktrees.append(
                 LinkedWorktreeInfo(
                     path=os.path.abspath(wt_dir),
@@ -643,6 +839,8 @@ class BloatScanner:
 
         return {
             "root": self.root,
+            "scanned": self.start_dir,
+            "min_idle_days": self.min_idle_days,
             "filesystem": self.fs_info.to_dict(),
             "cluster_size": self.cluster_size,
             "cluster_size_source": self.cluster_size_source,

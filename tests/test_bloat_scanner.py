@@ -5,9 +5,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -176,6 +178,163 @@ class TestBloatScanner(unittest.TestCase):
         self.assertEqual(rc, 0)
         data = json.loads(out.getvalue())
         self.assertEqual([f["rel_path"] for f in data["findings"]], ["app/node_modules"])
+
+
+def _can_link(folder: Path) -> bool:
+    try:
+        os.symlink(folder, folder / "probe", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return False
+    (folder / "probe").unlink()
+    return True
+
+
+class TestBloatInUse(unittest.TestCase):
+    """What is in use stays: a project worked on lately, and a tree that another folder reaches through a link."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="sd_bloat_use_")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def _web_app(self, rel: str, days: float) -> Path:
+        """A project with a node_modules whose every file and folder was last written `days` ago."""
+        app = self.root.joinpath(*rel.split("/"))
+        package = app / "node_modules" / "pkg" / "index.js"
+        package.parent.mkdir(parents=True)
+        package.write_bytes(b"x" * 50)
+        (app / "package.json").write_bytes(b"{}")
+        self._age(app, days)
+        return app
+
+    @staticmethod
+    def _age(folder: Path, days: float) -> None:
+        when = time.time() - days * 86_400
+        for path in [*folder.rglob("*"), folder]:
+            if not path.is_symlink():
+                os.utime(path, (when, when))
+
+    def _scan(self, **options: object) -> dict:
+        scanner = BloatScanner(
+            str(self.root), cluster_size=4096, system_refs=SystemRefIndex([]), mcp_paths=[], running_exes=[], **options
+        )
+        return {f["rel_path"]: f for f in scanner.scan()["findings"]}
+
+    def _git(self, folder: Path, *args: str) -> None:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(folder), *args],
+            check=True, capture_output=True, env=env,
+        )
+
+    def test_a_project_worked_on_lately_is_kept_when_asked(self) -> None:
+        self._web_app("old_app", days=40)
+        self._web_app("new_app", days=2)
+        found = self._scan()
+        self.assertEqual({rel: f["idle_days"] for rel, f in found.items()},
+                         {"old_app/node_modules": 40, "new_app/node_modules": 2})
+        self.assertTrue(all(f["reclaimable"] for f in found.values()))
+
+        found = self._scan(min_idle_days=14)
+        self.assertTrue(found["old_app/node_modules"]["reclaimable"])
+        self.assertEqual(found["new_app/node_modules"]["blocked_reason"], "recent")
+
+    def test_old_dependencies_of_an_active_project_count_as_in_use(self) -> None:
+        """node_modules was installed 90 days ago and is used every day: the manifest or the last commit says so."""
+        edited = self._web_app("edited", days=90)
+        os.utime(edited / "package.json")
+        committed = self._web_app("committed", days=90)
+        for rel in ("HEAD", "objects/x", "refs/x", "logs/HEAD"):
+            path = committed / ".git" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("ref: refs/heads/main\n", encoding="utf-8")
+
+        found = self._scan(min_idle_days=14)
+        self.assertEqual(found["edited/node_modules"]["idle_days"], 0)
+        self.assertEqual(found["committed/node_modules"]["idle_days"], 0)
+        self.assertFalse(any(f["reclaimable"] for f in found.values()))
+
+    def test_a_tree_another_folder_links_to_is_never_deleted(self) -> None:
+        if not _can_link(self.root):
+            self.skipTest("this system does not let the test make links")
+        main = self._web_app("main", days=90)
+        other = self.root / "other"
+        other.mkdir()
+        os.symlink(main / "node_modules", other / "node_modules", target_is_directory=True)
+
+        scanner = BloatScanner(
+            str(self.root), cluster_size=4096, system_refs=SystemRefIndex([]), mcp_paths=[], running_exes=[]
+        )
+        report = scanner.scan()
+        (finding,) = report["findings"]
+        self.assertEqual((finding["reclaimable"], finding["blocked_reason"]), (False, "shared"))
+        self.assertIn(str(other / "node_modules"), finding["detail"])
+        purge_bloat(report, root=str(self.root), dry_run=False)
+        self.assertTrue((main / "node_modules" / "pkg" / "index.js").is_file())
+
+    @unittest.skipIf(shutil.which("git") is None, "git is not installed")
+    def test_a_worktree_outside_the_scanned_folder_is_asked_too(self) -> None:
+        """Looking only at the main checkout must not miss the worktree that borrows its node_modules."""
+        if not _can_link(self.root):
+            self.skipTest("this system does not let the test make links")
+        main = self._web_app("main", days=90)
+        (main / ".gitignore").write_text("node_modules\n", encoding="utf-8")
+        self._git(main, "init", "-q")
+        self._git(main, "add", ".")
+        self._git(main, "commit", "-q", "-m", "start")
+        worktree = self.root / "elsewhere" / "wt"
+        self._git(main, "worktree", "add", "-q", str(worktree))
+        os.symlink(main / "node_modules", worktree / "node_modules", target_is_directory=True)
+
+        found = self._scan(start_dir=str(main))
+        self.assertEqual(list(found), ["main/node_modules"])
+        self.assertEqual(found["main/node_modules"]["blocked_reason"], "shared")
+
+    def test_start_dir_looks_only_below_it_and_keeps_the_protection_above(self) -> None:
+        self._web_app("a/one", days=90)
+        self._web_app("b/two", days=90)
+        self._web_app("SteamLibrary/mod", days=90)
+        self.assertEqual(list(self._scan(start_dir=str(self.root / "a"))), ["a/one/node_modules"])
+        self.assertEqual(list(self._scan(start_dir=str(self.root / "a" / "one" / "node_modules"))), ["a/one/node_modules"])
+        kept = self._scan(start_dir=str(self.root / "SteamLibrary" / "mod"))
+        self.assertEqual(kept["SteamLibrary/mod/node_modules"]["blocked_reason"], "protected")
+        # Inside a node_modules nothing is an item of its own
+        inner = self.root / "a" / "one" / "node_modules" / "pkg"
+        (inner / "package.json").write_bytes(b"{}")
+        (inner / "node_modules").mkdir()
+        self.assertEqual(self._scan(start_dir=str(inner)), {})
+        with self.assertRaises(ValueError):
+            self._scan(start_dir=str(self.root.parent))
+
+    def test_a_worktree_git_cannot_read_is_not_called_clean(self) -> None:
+        """A worktree made on Windows points at D:/... and git fails on a Mac; it may hold uncommitted work."""
+        worktree = self.root / "wt"
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: D:/repos/app/.git/worktrees/wt\n", encoding="utf-8")
+        scanner = BloatScanner(
+            str(self.root), cluster_size=4096, system_refs=SystemRefIndex([]), mcp_paths=[], running_exes=[]
+        )
+        (info,) = scanner.scan()["linked_worktrees"]
+        self.assertIsNone(info["is_dirty"])
+        self.assertNotIn("worktree remove", info["hint"])
+        self.assertIn("uncommitted", info["hint"])
+
+    def test_cli_path_and_older_than(self) -> None:
+        self._web_app("a/one", days=90)
+        self._web_app("a/two", days=1)
+        self._web_app("b/three", days=90)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli_main(["bloat", "a", "--root", str(self.root), "--older-than", "14", "--json"])
+        self.assertEqual(code, 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual({f["rel_path"]: f["reclaimable"] for f in report["findings"]},
+                         {"a/one/node_modules": True, "a/two/node_modules": False})
+
+        for wrong in ("missing", str(self.root.parent)):
+            with self.subTest(path=wrong), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cli_main(["bloat", wrong, "--root", str(self.root)]), 2)
+                self.assertTrue(err.getvalue().strip())
 
 
 if __name__ == "__main__":

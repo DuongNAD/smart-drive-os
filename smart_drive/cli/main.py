@@ -735,7 +735,15 @@ def build_parser() -> argparse.ArgumentParser:
         "bloat",
         help="Scan dev-artifact bloat (Cargo target, node_modules, vendor, .venv, web caches, toolchain docs) and reclaim safely",
     )
+    p_bloat.add_argument("path", nargs="?", default=None, help="Look only below this folder of the drive")
     p_bloat.add_argument("--root", help="Root directory of the SSD")
+    p_bloat.add_argument(
+        "--older-than",
+        type=float,
+        default=0.0,
+        metavar="DAYS",
+        help="Keep items whose project was worked on in the last DAYS days (default: 0, keep none for that reason)",
+    )
     p_bloat.add_argument(
         "--kind",
         default=None,

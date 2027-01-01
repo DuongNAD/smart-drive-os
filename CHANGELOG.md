@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `bloat`: each item says how long its project has been idle (`idle_days`, `last_activity`): the newest file of the tree, the files beside it, or the last commit or checkout, whichever is later. `--older-than DAYS` keeps the projects worked on since (`recent`), and `bloat <folder>` looks only below one folder, with the protections of the drive above it. `tests/test_bloat_scanner.py`.
+
 ### Changed
 
 - `stage` / `projects --organize` / `undo` / `organize` / `ssd_auto_organize`: the search index is updated for what moved, was rewritten or was cleaned, and no longer for the whole drive. On an SSD with 398,000 files that walk took 67 s after each `stage`, more than the 60 s Codex gives a tool call. Changes made elsewhere on the drive are picked up by `update` / `ssd_update_index`, as before. `tests/test_indexer.py`, `tests/test_workspace_sync.py`.
@@ -14,6 +18,8 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Fixed
 
+- `bloat`: a `node_modules`, `target` or virtualenv that another folder reaches through a link is kept (`shared`), also when that folder is a git worktree outside the one scanned. It was listed as reclaimable, and deleting it would have broken the other worktree. `tests/test_bloat_scanner.py`.
+- `bloat`: a linked worktree git cannot read, such as one made on Windows and seen from a Mac, is `not checked` (`is_dirty: null`). It was called clean, with the command to remove it, though it may hold uncommitted work. `tests/test_bloat_scanner.py`.
 - `stage` / `projects --organize` / `undo` / `organize`: an index that could not be updated after a move is a warning on stderr and `index_error` in `--json`. It failed in silence, and `search` went on listing the old places. `tests/test_workspace_sync.py`.
 - `ssd_auto_organize`: `warnings` names each step that failed although the call went through: cleaning, sorting the projects, the `.code-workspace` files and `ROADMAP_KANBAN.md`, the index. They were only logged, or not even that, and an index error made the whole call look failed after the folders had moved. `tests/test_workspace_sync.py`.
 - `stage` / `projects --organize` / `ssd_auto_organize`: the `._*.code-workspace` file macOS writes beside a workspace on an exFAT drive no longer stops the path update. It was read as a workspace, is not UTF-8, and from the second move on neither the `.code-workspace` files nor `ROADMAP_KANBAN.md` were updated. A workspace file or a roadmap that cannot be read is now skipped alone and listed in `workspace_sync.errors`. `tests/test_workspace_sync.py`.
