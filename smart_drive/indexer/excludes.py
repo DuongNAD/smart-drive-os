@@ -85,7 +85,8 @@ def _rule_for(root: str, folder: str) -> str:
         rel = os.path.relpath(full, top) if os.path.splitdrive(full)[0] == os.path.splitdrive(top)[0] else ".."
         if not rel.startswith(".."):
             return normalize_rule(f"/{rel}")
-        if os.path.exists(text):
+        # `/media` is the folder at the drive root, also on a system that has a /media of its own
+        if os.path.exists(text) and not re.fullmatch(r"/[^/\\]+/?", text):
             raise ExcludeRuleError(f"'{folder}' is not on this drive ({root})")
     return normalize_rule(text)
 

@@ -88,6 +88,10 @@ class TestKeepingRules(SmartDriveTestCase):
         self.assertEqual(self.change(exclude=["/media", "media"]), ["/media", "media"])
         self.assertFalse(FolderExcludes(rules=self.change(include=["media"])).why("media"))
 
+    def test_a_folder_at_the_root_may_be_named_like_one_of_the_system(self) -> None:
+        name = next(entry.name for entry in Path(self.root.anchor).iterdir() if entry.is_dir() and entry.name.isalpha())
+        self.assertEqual(self.change(exclude=[f"/{name}"]), [f"/{name}"])
+
     def test_a_full_path_becomes_a_path_from_the_root(self) -> None:
         outside = self.test_dir / "elsewhere"
         outside.mkdir()
