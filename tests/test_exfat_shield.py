@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Dict, Optional
 from unittest.mock import patch
 
+from smart_drive.core import exfat_shield
 from smart_drive.core.exfat_shield import (
     SHIELD_ENV_SPECS,
     _Win32UserEnvStore,
@@ -85,7 +87,7 @@ class TestExfatShield(unittest.TestCase):
 
     def test_audit_detects_unset_exfat_risk_and_safe_ntfs_vars(self) -> None:
         env = {
-            "CARGO_TARGET_DIR": str(self.e_cache / "cargo-target"),
+            "CARGO_BUILD_BUILD_DIR": str(self.e_cache / "cargo-build"),
             "RUFF_CACHE_DIR": str(self.d_root / "bad_ruff"),
             "RUSTUP_HOME": str(self.d_root / ".rustup"),
         }
@@ -100,7 +102,7 @@ class TestExfatShield(unittest.TestCase):
         self.assertTrue(rep["is_large_cluster"])
         self.assertTrue(rep["needs_attention"])
         by_var = {v["var"]: v for v in rep["variables"]}
-        self.assertEqual(by_var["CARGO_TARGET_DIR"]["status"], "protected")
+        self.assertEqual(by_var["CARGO_BUILD_BUILD_DIR"]["status"], "protected")
         self.assertEqual(by_var["RUFF_CACHE_DIR"]["status"], "risk_on_exfat")
         self.assertEqual(by_var["MYPY_CACHE_DIR"]["status"], "unprotected")
         self.assertEqual(len(rep["advisory_risks"]), 1)
@@ -135,8 +137,8 @@ class TestExfatShield(unittest.TestCase):
         self.assertEqual(store.vars, {})
 
     def test_apply_dry_run_apply_and_exact_revert_lifecycle(self) -> None:
-        store = FakeEnvStore(initial={"CARGO_TARGET_DIR": str(self.e_cache / "custom-cargo")})
-        env = {"CARGO_TARGET_DIR": str(self.e_cache / "custom-cargo")}
+        store = FakeEnvStore(initial={"CARGO_BUILD_BUILD_DIR": str(self.e_cache / "custom-cargo")})
+        env = {"CARGO_BUILD_BUILD_DIR": str(self.e_cache / "custom-cargo")}
 
         dry = apply_exfat_shield(
             root=str(self.d_root),
@@ -149,8 +151,8 @@ class TestExfatShield(unittest.TestCase):
             home=self.home,
         )
         self.assertEqual(dry["status"], "dry_run")
-        self.assertEqual(dry["preserved_vars"], ["CARGO_TARGET_DIR"])
-        self.assertNotIn("CARGO_TARGET_DIR", dry["planned_vars"])
+        self.assertEqual(dry["preserved_vars"], ["CARGO_BUILD_BUILD_DIR"])
+        self.assertNotIn("CARGO_BUILD_BUILD_DIR", dry["planned_vars"])
         self.assertEqual(len(dry["planned_vars"]), len(SHIELD_ENV_SPECS) - 1)
         self.assertFalse((self.e_cache / "shield_manifest.json").exists())
 
@@ -166,7 +168,7 @@ class TestExfatShield(unittest.TestCase):
         )
         self.assertEqual(applied["status"], "applied")
         self.assertEqual(store.commits, 1)
-        self.assertEqual(store.vars["CARGO_TARGET_DIR"], str(self.e_cache / "custom-cargo"))
+        self.assertEqual(store.vars["CARGO_BUILD_BUILD_DIR"], str(self.e_cache / "custom-cargo"))
         self.assertEqual(store.vars["RUFF_CACHE_DIR"], str(self.e_cache / "ruff-cache"))
         self.assertTrue((self.e_cache / "ruff-cache").is_dir())
         manifest = json.loads((self.e_cache / "shield_manifest.json").read_text(encoding="utf-8"))
@@ -180,7 +182,99 @@ class TestExfatShield(unittest.TestCase):
         )
         self.assertEqual(reverted["status"], "reverted")
         self.assertNotIn("RUFF_CACHE_DIR", store.vars)
-        self.assertEqual(store.vars["CARGO_TARGET_DIR"], str(self.e_cache / "custom-cargo"))
+        self.assertEqual(store.vars["CARGO_BUILD_BUILD_DIR"], str(self.e_cache / "custom-cargo"))
+
+    def _apply(self, store: FakeEnvStore, **options: object) -> dict:
+        return apply_exfat_shield(
+            root=str(self.d_root), cache_dir=str(self.e_cache), env=store.get_all(), env_store=store,
+            fs_detector=self._fs_for, volumes=self.vols, home=self.home, **options,
+        )
+
+    def _audit(self, env: Dict[str, str]) -> dict:
+        return audit_exfat_shield(
+            root=str(self.d_root), env=env, cache_dir=str(self.e_cache), home=self.home,
+            fs_detector=self._fs_for, volumes=self.vols,
+        )
+
+    def _old_shield(self, before: Optional[str] = None) -> FakeEnvStore:
+        """What version 1.7.0 left: one target folder for all projects, and the manifest that says so."""
+        shared = self.e_cache / "cargo-target"
+        shared.mkdir(parents=True)
+        (self.e_cache / "shield_manifest.json").write_text(json.dumps({
+            "status": "active",
+            "applied_vars": {"CARGO_TARGET_DIR": str(shared), "RUFF_CACHE_DIR": str(self.e_cache / "ruff-cache")},
+            "previous_values": {"CARGO_TARGET_DIR": before, "RUFF_CACHE_DIR": None},
+        }), encoding="utf-8")
+        return FakeEnvStore({"CARGO_TARGET_DIR": str(shared), "RUFF_CACHE_DIR": str(self.e_cache / "ruff-cache")})
+
+    def test_each_rust_project_gets_its_own_build_folder(self) -> None:
+        store = FakeEnvStore()
+        self._apply(store, dry_run=False)
+        self.assertNotIn("CARGO_TARGET_DIR", store.vars)
+        self.assertEqual(
+            store.vars["CARGO_BUILD_BUILD_DIR"], str(self.e_cache / "cargo-build" / "{workspace-path-hash}")
+        )
+        self.assertEqual(list((self.e_cache / "cargo-build").iterdir()), [], "cargo fills in the name, not the shield")
+        by_var = {v["var"]: v["status"] for v in self._audit(store.get_all())["variables"]}
+        self.assertEqual(by_var["CARGO_BUILD_BUILD_DIR"], "protected")
+
+    def test_the_shared_target_of_an_earlier_version_is_taken_back(self) -> None:
+        for before in (None, str(self.tmp / "mine")):
+            with self.subTest(before=before):
+                store = self._old_shield(before)
+                audit = self._audit(store.get_all())
+                self.assertTrue(audit["needs_attention"])
+                self.assertIn("earlier version", audit["warnings"][0])
+                self.assertEqual(self._apply(store, dry_run=True)["removed_vars"], ["CARGO_TARGET_DIR"])
+                done = self._apply(store, dry_run=False)
+                self.assertEqual(done["old_cargo_target"], str(self.e_cache / "cargo-target"))
+                self.assertEqual(store.vars.get("CARGO_TARGET_DIR"), before)
+                manifest = json.loads((self.e_cache / "shield_manifest.json").read_text(encoding="utf-8"))
+                self.assertNotIn("CARGO_TARGET_DIR", {**manifest["applied_vars"], **manifest["previous_values"]})
+                self.assertIn("RUFF_CACHE_DIR", manifest["applied_vars"])
+                self.assertEqual(self._apply(store, dry_run=True)["removed_vars"], [])
+                shutil.rmtree(self.e_cache)
+
+    def test_a_shared_target_the_user_set_stays_and_is_explained(self) -> None:
+        store = FakeEnvStore({"CARGO_TARGET_DIR": str(self.tmp / "ntfs_e" / "mine")})
+        done = self._apply(store, dry_run=False)
+        self.assertEqual(store.vars["CARGO_TARGET_DIR"], str(self.tmp / "ntfs_e" / "mine"))
+        self.assertEqual(done["removed_vars"], [])
+        self.assertIn("leaves it as you set it", done["warnings"][0])
+        self.assertFalse(self._audit(store.get_all())["needs_attention"], "nothing is left that --apply could do")
+
+    def test_an_old_cargo_is_named(self) -> None:
+        for version, warned in (((1, 90), True), ((1, 91), False), (None, False)):
+            with self.subTest(version=version), patch.object(exfat_shield, "_cargo_version", return_value=version):
+                self.assertEqual(any("rustup update" in w for w in self._audit({})["warnings"]), warned)
+
+    @unittest.skipIf(sys.platform == "win32", "the script is for POSIX shells")
+    def test_a_second_apply_keeps_what_the_script_exports(self) -> None:
+        script = self.e_cache / "exfat-shield.sh"
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            for var in ("CARGO_TARGET_DIR", *(spec.var for spec in SHIELD_ENV_SPECS)):
+                os.environ.pop(var, None)
+            options = dict(
+                root=str(self.d_root), cache_dir=str(self.e_cache), dry_run=False, fs_detector=self._fs_for,
+                volumes=self.vols, home=self.home,
+            )
+            apply_exfat_shield(**options)
+            first = script.read_text(encoding="utf-8")
+            self.assertIn("{workspace-path-hash}", first)
+            # A terminal that loaded the script: every variable is set already
+            apply_exfat_shield(**options)
+            self.assertEqual(script.read_text(encoding="utf-8"), first)
+
+            # A script of version 1.7.0, and a terminal that never loaded it
+            shutil.rmtree(self.e_cache)
+            store = self._old_shield()
+            script.write_text("".join(f'export {k}="{v}"\n' for k, v in store.vars.items()), encoding="utf-8")
+            for spec in SHIELD_ENV_SPECS:
+                os.environ.pop(spec.var, None)
+            self.assertEqual(apply_exfat_shield(**options)["removed_vars"], ["CARGO_TARGET_DIR"])
+            self.assertNotIn("CARGO_TARGET_DIR", script.read_text(encoding="utf-8"))
+            revert_exfat_shield(str(self.e_cache), dry_run=False)
+            self.assertNotIn("export", script.read_text(encoding="utf-8"))
 
     def test_offloader_blocks_micro_file_caches_on_512k_exfat_unless_forced(self) -> None:
         mock_user = self.tmp / "c_user"

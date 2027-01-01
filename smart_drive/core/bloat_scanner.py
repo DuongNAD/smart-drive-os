@@ -61,7 +61,7 @@ _KIND_LABELS: Dict[str, str] = {
 }
 
 _KIND_REBUILD_HINTS: Dict[str, str] = {
-    "rust-target": "Rebuilds via 'cargo build'; prevent recurrence on exFAT by setting CARGO_TARGET_DIR to an NTFS drive (smart-drive shield).",
+    "rust-target": "Rebuilds via 'cargo build'; on exFAT, 'smart-drive shield' keeps the build files on another disk, apart for each project.",
     "node-modules": "Reinstall via 'npm ci' or 'pnpm install' (pnpm avoids per-project copies).",
     "composer-vendor": "Reinstall via 'composer install'.",
     "python-venv": "Recreate via 'uv venv' or 'python -m venv' + requirements/lockfile.",

@@ -14,6 +14,10 @@ directory cluster overhead.
 3. Persistent opt-in configuration (`apply_exfat_shield` / `revert_exfat_shield`) with manifest
    tracking so every change can be cleanly undone, plus exclusion of cache directories from
    Windows Search indexing on NTFS.
+
+Rust builds get `CARGO_BUILD_BUILD_DIR` with one folder per project, not `CARGO_TARGET_DIR`. That one is a single folder
+for every project: two checkouts of the same crate write the same files there, and cargo can take the build of the other
+checkout for its own and report success for code it never compiled. Earlier versions set it; `--apply` takes it back.
 """
 
 from __future__ import annotations
@@ -23,7 +27,9 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
@@ -35,6 +41,11 @@ _CACHE_DIR_NAME = ".smart_drive_caches"
 _LOCAL_CACHE_DIR_NAME = "smart_drive_caches"
 _MANIFEST_NAME = "shield_manifest.json"
 _POSIX_ENV_SCRIPT = "exfat-shield.sh"
+# What versions up to 1.7.0 set: one target folder for all projects
+_CARGO_TARGET_VAR = "CARGO_TARGET_DIR"
+_OLD_CARGO_SUBDIR = "cargo-target"
+_CARGO_BUILD_VAR = "CARGO_BUILD_BUILD_DIR"
+_CARGO_BUILD_SINCE = (1, 91)  # an older cargo does not know the variable and builds in target/ as before
 _EXFAT_ROOT_GUARD = "Never point dev build caches at a large-cluster exFAT volume."
 
 
@@ -50,10 +61,10 @@ class ShieldEnvSpec:
 
 SHIELD_ENV_SPECS: Tuple[ShieldEnvSpec, ...] = (
     ShieldEnvSpec(
-        var="CARGO_TARGET_DIR",
-        subdir="cargo-target",
-        label="Rust Cargo target directory",
-        description="Redirects Cargo build & incremental artifacts to a shared NTFS target directory across repos and worktrees.",
+        var=_CARGO_BUILD_VAR,
+        subdir="cargo-build/{workspace-path-hash}",  # cargo fills this in: one folder for each project and worktree
+        label="Rust Cargo build directory",
+        description="Keeps Cargo's dependencies, objects & incremental files on NTFS, apart for each project; only the finished programs stay in target/.",
     ),
     ShieldEnvSpec(
         var="RUFF_CACHE_DIR",
@@ -188,6 +199,16 @@ class _PosixEnvStore:
     def __init__(self, script_path: Optional[Path] = None) -> None:
         self._vars: Dict[str, str] = {}
         self.script_path = script_path
+        self.load()
+
+    def load(self) -> None:
+        """Takes over what the script exports already: `commit` writes the whole script, not only what is new."""
+        try:
+            text = self.script_path.read_text(encoding="utf-8") if self.script_path else ""
+        except OSError:
+            return
+        for name, value in re.findall(r'^export (\w+)="(.*)"$', text, re.MULTILINE):
+            self._vars.setdefault(name, value.replace('\\"', '"'))
 
     def get_all(self) -> Dict[str, str]:
         return dict(self._vars)
@@ -251,6 +272,50 @@ def _detect_path_fs(
             break
         curr = parent
     return fs_detector(curr or path_str)
+
+
+def _fixed_part(path_str: str) -> Path:
+    """The path up to the first `{...}` that cargo fills in: the part that can be created beforehand."""
+    path = Path(path_str)
+    while "{" in str(path) and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _cargo_version(home: Path) -> Optional[Tuple[int, int]]:
+    """(major, minor) of the cargo on the PATH, None when there is none or it does not say."""
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        return None
+    try:
+        # From the home folder: rustup would install the toolchain that a project's rust-toolchain.toml asks for
+        done = subprocess.run(
+            [cargo, "--version"], cwd=str(home), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            errors="replace", timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.match(r"cargo (\d+)\.(\d+)", done.stdout)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def _read_manifest(cache_base: str) -> Dict[str, Any]:
+    try:
+        loaded = json.loads((Path(cache_base) / _MANIFEST_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _set_by_shield(cache_base: str, target_dir: str) -> bool:
+    """Whether `target_dir` is the shared target folder an earlier version of the shield in `cache_base` set."""
+    manifest = _read_manifest(cache_base)
+    return (
+        manifest.get("status") == "active"
+        and _CARGO_TARGET_VAR in (manifest.get("previous_values") or {})
+        and os.path.normcase(os.path.normpath(target_dir))
+        == os.path.normcase(os.path.normpath(os.path.join(cache_base, _OLD_CARGO_SUBDIR)))
+    )
 
 
 def discover_cache_host_candidates(
@@ -523,7 +588,34 @@ def audit_exfat_shield(
             })
 
     cargo_cfg_target = _read_cargo_config_target_dir(resolved_home)
-    needs_attention = large_cluster and (unprotected_count > 0 or risk_on_exfat_count > 0 or len(advisory_risks) > 0)
+    shared_target = merged_env.get(_CARGO_TARGET_VAR, "").strip()
+    if not shared_target and env is None and sys.platform != "win32":
+        # This terminal may not have loaded the script the others do
+        script = _PosixEnvStore(Path(target_base) / _POSIX_ENV_SCRIPT)
+        shared_target = script.get(_CARGO_TARGET_VAR) or ""
+    shared_by_shield = bool(shared_target) and _set_by_shield(target_base, shared_target)
+    warnings: List[str] = []
+    if shared_by_shield:
+        warnings.append(
+            f"{_CARGO_TARGET_VAR}={shared_target} was set by an earlier version of this shield: one folder for all Rust "
+            "projects, where cargo can take the build of another checkout for its own. --apply takes it back."
+        )
+    elif shared_target or cargo_cfg_target:
+        where = f"{_CARGO_TARGET_VAR}={shared_target}" if shared_target else f"target-dir={cargo_cfg_target} in ~/.cargo"
+        warnings.append(
+            f"{where} is one folder for all Rust projects: cargo can take the build of another checkout of the same crate "
+            f"for its own. The shield leaves it as you set it; without it, {_CARGO_BUILD_VAR} keeps the projects apart."
+        )
+    if large_cluster:
+        version = _cargo_version(resolved_home)
+        if version is not None and version < _CARGO_BUILD_SINCE:
+            warnings.append(
+                f"cargo {version[0]}.{version[1]} does not know {_CARGO_BUILD_VAR} and keeps building in target/ on this "
+                f"drive; it takes {_CARGO_BUILD_SINCE[0]}.{_CARGO_BUILD_SINCE[1]} or later (`rustup update`)."
+            )
+    needs_attention = large_cluster and (
+        unprotected_count > 0 or risk_on_exfat_count > 0 or len(advisory_risks) > 0 or shared_by_shield
+    )
 
     return {
         "root": root_abs,
@@ -535,6 +627,8 @@ def audit_exfat_shield(
         "variables": variables,
         "advisory_risks": advisory_risks,
         "cargo_config_target_dir": cargo_cfg_target,
+        "shared_cargo_target": {"path": shared_target, "set_by_shield": shared_by_shield} if shared_target else None,
+        "warnings": warnings,
         "summary": {
             "total_vars": len(SHIELD_ENV_SPECS),
             "protected_count": protected_count,
@@ -545,7 +639,7 @@ def audit_exfat_shield(
         },
         "needs_attention": needs_attention,
         "notes": [
-            "Environment variables protect Rust Cargo targets (including multi-worktree builds), Ruff, Mypy, uv, pip, npm global cache, and pnpm store globally.",
+            "Environment variables protect Rust builds (one build folder per project and worktree), Ruff, Mypy, uv, pip, npm global cache, and pnpm store globally.",
             "Per-project node_modules/ folders cannot be relocated by an env var alone; prefer 'pnpm' (links from PNPM_STORE_DIR) or run 'smart-drive bloat --kind node-modules' periodically.",
         ],
     }
@@ -610,12 +704,16 @@ def apply_exfat_shield(
         elif status in ("unprotected", "risk_on_exfat", "ok_local_fs"):
             planned_vars[var] = new_val
 
+    shared = audit["shared_cargo_target"] or {}
+    removed_vars = [_CARGO_TARGET_VAR] if shared.get("set_by_shield") else []
+
     if dry_run:
         return {
             "status": "dry_run",
             "cache_base": target_base,
             "target_filesystem": target_fs.to_dict(),
             "planned_vars": planned_vars,
+            "removed_vars": removed_vars,
             "preserved_vars": preserved_vars,
             "skipped_risk_vars": skipped_risk_vars,
         }
@@ -623,10 +721,11 @@ def apply_exfat_shield(
     # On POSIX default store, bind script output path under target_base
     if env_store is None and isinstance(store, _PosixEnvStore) and store.script_path is None:
         store.script_path = Path(target_base) / _POSIX_ENV_SCRIPT
+        store.load()
 
     Path(target_base).mkdir(parents=True, exist_ok=True)
     for new_val in planned_vars.values():
-        Path(new_val).mkdir(parents=True, exist_ok=True)
+        _fixed_part(new_val).mkdir(parents=True, exist_ok=True)
 
     # Exclude cache root from Windows Search indexing on NTFS best-effort
     if target_fs.fs_type == "ntfs":
@@ -640,15 +739,19 @@ def apply_exfat_shield(
             pass
 
     manifest_path = Path(target_base) / _MANIFEST_NAME
-    previous_values: Dict[str, Optional[str]] = {}
-    if manifest_path.is_file():
-        try:
-            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("previous_values"), dict):
-                previous_values = dict(loaded["previous_values"])
-        except Exception:
-            previous_values = {}
+    manifest = _read_manifest(target_base)
+    previous_values: Dict[str, Optional[str]] = dict(manifest.get("previous_values") or {})
+    applied_vars: Dict[str, str] = dict(manifest.get("applied_vars") or {}) if manifest.get("status") == "active" else {}
 
+    for var in removed_vars:
+        applied_vars.pop(var, None)
+        before = previous_values.pop(var, None)
+        if before is None:
+            store.delete(var)
+        else:
+            store.set(var, before)
+        if env is None:
+            os.environ.pop(var, None) if before is None else os.environ.update({var: before})
     for var, new_val in planned_vars.items():
         if var not in previous_values:
             previous_values[var] = store.get(var)
@@ -662,7 +765,7 @@ def apply_exfat_shield(
         "status": "active",
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "cache_base": target_base,
-        "applied_vars": dict(planned_vars),
+        "applied_vars": {**applied_vars, **planned_vars},
         "previous_values": previous_values,
     }
     manifest_path.write_text(json.dumps(manifest_payload, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -672,6 +775,9 @@ def apply_exfat_shield(
         "cache_base": target_base,
         "target_filesystem": target_fs.to_dict(),
         "applied_vars": planned_vars,
+        "removed_vars": removed_vars,
+        "old_cargo_target": shared["path"] if removed_vars and os.path.isdir(shared["path"]) else None,
+        "warnings": audit["warnings"][len(removed_vars):],  # the first one was about the variable taken back
         "preserved_vars": preserved_vars,
         "skipped_risk_vars": skipped_risk_vars,
         "manifest_path": str(manifest_path),

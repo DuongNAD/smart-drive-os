@@ -344,7 +344,7 @@ def run_checkup(
                 f"Chống phình ổ exFAT: {shield_s.get('unprotected_count', 0)} biến cache chưa chuyển sang NTFS"
             )
             desc = (
-                f"Chuyển CARGO_TARGET_DIR, RUFF_CACHE_DIR, UV/PIP/npm cache sang NTFS ({rec_base}) "
+                f"Chuyển CARGO_BUILD_BUILD_DIR, RUFF_CACHE_DIR, UV/PIP/npm cache sang NTFS ({rec_base}) "
                 "để triệt tiêu lãng phí cluster slack 512 KB từ gốc."
             )
         else:
@@ -352,7 +352,7 @@ def run_checkup(
                 f"Prevent exFAT cache bloat: {shield_s.get('unprotected_count', 0)} toolchain cache var(s) unset"
             )
             desc = (
-                f"Redirect CARGO_TARGET_DIR, RUFF_CACHE_DIR, UV/PIP/npm caches to NTFS ({rec_base}) "
+                f"Redirect CARGO_BUILD_BUILD_DIR, RUFF_CACHE_DIR, UV/PIP/npm caches to NTFS ({rec_base}) "
                 "to eliminate large-cluster exFAT slack waste at the source."
             )
         candidate_steps.append({

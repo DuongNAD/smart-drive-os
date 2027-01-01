@@ -30,6 +30,8 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Fixed
 
+- `shield`: Rust projects no longer share one build folder. `--apply` set `CARGO_TARGET_DIR`, where two checkouts of the same crate write the same files: cargo took the build of one for the other and reported success for code it never compiled. It now sets `CARGO_BUILD_BUILD_DIR` with a folder per project (cargo 1.91 or later; an older one is named), and `--apply` takes back the shared folder an earlier version set. One you set yourself stays, with a warning. `tests/test_exfat_shield.py`.
+- `shield --apply` on macOS and Linux: a second run emptied the script that sets the variables, when the terminal had loaded it. `tests/test_exfat_shield.py`.
 - `gitignore apply`: source code in a folder named like build output (`src/main/java/shop/build/`, an `env/` package) is no longer hidden from git; the audit names what an older block hides. `tests/test_gitignore_safety.py`.
 - `gitignore apply`: the managed block goes first in the file. At the end it overruled the user's own exceptions, such as `!public.pem`. `tests/test_gitignore_safety.py`.
 - `gitignore`: templates without values (`.env.dist`, `.env.local.example`, `credentials.example.json`) are no longer ignored, and files below a folder with a non-English name are judged like any other. `tests/test_gitignore_safety.py`.

@@ -89,6 +89,12 @@ def cmd_shield(args: argparse.Namespace) -> int:
         print(f"\n✓ exFAT Cache Shield Applied -> {res['cache_base']} ({res['target_filesystem']['summary']})")
         for var, val in res["applied_vars"].items():
             print(f"  + {var} = {val}")
+        for var in res["removed_vars"]:
+            print(f"  - {var} (one folder for all Rust projects) taken back")
+        if res["old_cargo_target"]:
+            print(f"    Nothing builds in {res['old_cargo_target']} any more; delete it to get its space back.")
+        for warning in res["warnings"]:
+            print(f"  ! {warning}")
         if res["preserved_vars"]:
             print(f"  = Preserved existing safe vars: {', '.join(res['preserved_vars'])}")
         if res["skipped_risk_vars"]:
@@ -111,11 +117,11 @@ def cmd_shield(args: argparse.Namespace) -> int:
     print(f"Volume: {audit['filesystem']['summary']} | Large-cluster sensitive: {audit['is_large_cluster']}")
     print(f"Recommended NTFS/local cache host: {audit['target_cache_base']} ({rec['reason']})")
     print("-" * 92)
-    print(f"{'Variable':<18} {'Status':<16} {'Current / Target'}")
+    print(f"{'Variable':<22} {'Status':<16} {'Current / Target'}")
     print("-" * 92)
     for item in audit["variables"]:
         cur = item["current_value"] or f"(unset -> would set {item['recommended_value']})"
-        print(f"{item['var']:<18} {item['status']:<16} {cur}")
+        print(f"{item['var']:<22} {item['status']:<16} {cur}")
 
     script = os.path.join(audit["target_cache_base"], _POSIX_ENV_SCRIPT)
     if sys.platform != "win32" and audit["summary"]["unprotected_count"] and os.path.isfile(script):
@@ -126,6 +132,11 @@ def cmd_shield(args: argparse.Namespace) -> int:
         print("\nAdvisory Warnings:")
         for adv in audit["advisory_risks"]:
             print(f"  ! {adv['message']}")
+
+    if audit["warnings"]:
+        print("\nRust builds:")
+        for warning in audit["warnings"]:
+            print(f"  ! {warning}")
 
     print("\nNotes:")
     for note in audit["notes"]:
