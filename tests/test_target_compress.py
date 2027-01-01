@@ -2,7 +2,7 @@
 
 What counts is that a build finds every file as it left it (name, size, date, mode, hard links), that a folder in use
 or changed meanwhile stays, and that a failure at any step leaves the folder as it was. The safety tests replace only
-the copy and the exchange, which macOS does, so they run on Linux too.
+what macOS or Windows does, so they run on Linux too; the tests for real run on both, and with cargo where it is there.
 """
 
 from __future__ import annotations
@@ -13,7 +13,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Dict
 import unittest
@@ -24,11 +26,23 @@ from smart_drive.core import bloat_scanner, target_compress
 from smart_drive.core.bloat_scanner import BloatScanner
 from smart_drive.core.fsinfo import FilesystemInfo, detect_filesystem
 from smart_drive.core.system_refs import SystemRefIndex
-from smart_drive.core.target_compress import COPY_SUFFIX, compress_targets, disk_usage_of
+from smart_drive.core.target_compress import COPY_SUFFIX, compress_targets, disk_usage_of, unsupported_reason
 from smart_drive.mcp.server import SmartDriveMCPServer
 from tests.helpers import SmartDriveTestCase
 
 APFS = FilesystemInfo("/", "apfs", 4096, "/", "mock")
+HERE = detect_filesystem(os.path.realpath(tempfile.gettempdir()))
+
+
+def _lock_like_cargo(handle: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle, fcntl.LOCK_EX)
 
 
 def _copy(source: str, target: str) -> None:
@@ -89,8 +103,8 @@ class _RustDrive(SmartDriveTestCase):
         }
 
 
-@unittest.skipIf(sys.platform == "win32", "needs flock")
-class TestCompressSafety(_RustDrive):
+@unittest.skipIf(sys.platform == "win32", "Windows compresses in place")
+class TestCompressByCopy(_RustDrive):
     def setUp(self) -> None:
         super().setUp()
         sizes = target_compress.disk_usage_of
@@ -135,12 +149,10 @@ class TestCompressSafety(_RustDrive):
         self.assertEqual(done["items"], [])
 
     def test_a_running_build_is_left_alone(self) -> None:
-        import fcntl
-
         target = self.crate("app")
         inode = target.stat().st_ino
         with open(target / "debug" / ".cargo-lock", "rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            _lock_like_cargo(lock.fileno())
             done = self.run_on(target)
         self.assertEqual((done["items"][0]["status"], done["items"][0]["reason"]), ("SKIPPED", "in_use"))
         self.assertEqual(target.stat().st_ino, inode)
@@ -193,6 +205,34 @@ class TestCompressSafety(_RustDrive):
         self.assertFalse(Path(f"{target}{COPY_SUFFIX}").exists())
 
 
+class TestCompressInPlace(_RustDrive):
+    """What Windows does, with `compact` replaced."""
+
+    def run_with(self, compact: Any) -> Any:
+        target = self.crate("app")
+        with patch.object(target_compress, "_run_compact", side_effect=compact):
+            return target, target_compress._compress_in_place(str(target))
+
+    def test_a_file_that_changed_is_reported(self) -> None:
+        with self.assertRaisesRegex(OSError, "changed"):
+            self.run_with(lambda path: os.truncate(os.path.join(path, "debug", "deps", "libdemo.rlib"), 10))
+
+    def test_no_gain_is_not_called_a_success(self) -> None:
+        with self.assertRaises(target_compress._Skip) as caught:
+            self.run_with(lambda path: None)
+        self.assertEqual(caught.exception.reason, "no_gain")
+
+    def test_a_running_build_is_left_alone(self) -> None:
+        target = self.crate("app")
+        with open(target / "debug" / ".cargo-lock", "rb") as lock, \
+                patch.object(target_compress, "_run_compact") as compact:
+            _lock_like_cargo(lock.fileno())
+            with self.assertRaises(target_compress._Skip) as caught:
+                target_compress._compress_in_place(str(target))
+        self.assertEqual(caught.exception.reason, "in_use")
+        compact.assert_not_called()
+
+
 class TestCompressCommand(_RustDrive):
     def cli(self, *args: str) -> Any:
         out, err = io.StringIO(), io.StringIO()
@@ -206,7 +246,7 @@ class TestCompressCommand(_RustDrive):
         with patch.object(bloat_scanner, "detect_filesystem", return_value=exfat):
             code, _, err = self.cli()
             self.assertEqual(code, 2)
-            self.assertIn("macOS only" if sys.platform != "darwin" else "exFAT", err)
+            self.assertIn("exFAT" if sys.platform in ("darwin", "win32") else "macOS and Windows only", err)
             server = SmartDriveMCPServer(root=str(self.drive), rate_limit_enabled=False)
             with self.assertRaises(ValueError):
                 server.dispatch_tool("ssd_bloat", {"compress": True})
@@ -225,10 +265,7 @@ class TestCompressCommand(_RustDrive):
             self.assertEqual(json.loads(self.cli("--json", "--older-than", "0")[1])["planned_count"], 2)
 
 
-@unittest.skipUnless(
-    sys.platform == "darwin" and detect_filesystem(os.path.realpath(os.environ.get("TMPDIR", "/tmp"))).fs_type == "apfs",
-    "needs macOS with APFS",
-)
+@unittest.skipUnless(unsupported_reason(HERE) is None, "needs macOS with APFS or Windows with NTFS")
 class TestCompressForReal(_RustDrive):
     def test_it_takes_less_space_and_is_not_done_twice(self) -> None:
         target = self.crate("app")
@@ -241,8 +278,33 @@ class TestCompressForReal(_RustDrive):
         self.assertEqual(self.content(target), before)
         finding = self.scan()["findings"][0]
         self.assertLess(finding["allocated_bytes"], taken / 2, "the report must not promise space that is not taken")
-        again = compress_targets(self.scan(), APFS)
+        again = compress_targets(self.scan(), HERE)
         self.assertEqual([item["reason"] for item in again["skipped"]], ["compressed"])
+        deps = target / "debug" / "deps"
+        self.assertTrue(os.path.samefile(deps / "libdemo.rlib", deps / "link.rlib"))
+
+    @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
+    def test_cargo_rebuilds_nothing(self) -> None:
+        crate = self.drive / "03_Development_Projects" / "real"
+        (crate / "src").mkdir(parents=True)
+        (crate / "Cargo.toml").write_text('[package]\nname = "real"\nversion = "0.1.0"\nedition = "2021"\n', encoding="utf-8")
+        (crate / "src" / "main.rs").write_text('fn main() { println!("hello"); }\n', encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_TARGET", "CARGO_BUILD", "RUSTFLAGS"))}
+
+        def cargo(*args: str) -> Any:
+            return subprocess.run(
+                ["cargo", *args], cwd=crate, env=env, capture_output=True, text=True, errors="replace", timeout=300, check=False
+            )
+
+        built = cargo("build", "--offline")
+        if built.returncode != 0:
+            self.skipTest(f"cargo cannot build here: {built.stderr[-300:]}")
+        done = compress_targets(self.scan(), HERE, dry_run=False)
+        self.assertEqual((done["compressed_count"], done["failed_count"]), (1, 0), done)
+        again = cargo("build", "--offline", "-v")
+        self.assertIn("Fresh real", again.stderr)
+        self.assertNotIn("Compiling", again.stderr)
+        self.assertEqual(cargo("run", "--offline", "-q").stdout.strip(), "hello")
 
     def test_an_agent_compresses_only_what_was_agreed(self) -> None:
         agreed, other = self.crate("a"), self.crate("b")

@@ -657,8 +657,8 @@ TOOLS: List[Dict[str, Any]] = [
             "`older_than_days` days, running programs, MCP servers, files git tracks, and folders another worktree "
             "links to. The default is a preview. To delete, show the user the preview, then call again with "
             "apply=true and `paths` set to the items they agreed to; deletion is permanent. Pass `directory` when you "
-            "can: a whole large drive takes about a minute. On a Mac's own disk, Rust target folders can shrink to less "
-            "than half instead of being deleted: with compress=true nothing is lost and cargo rebuilds nothing."
+            "can: a whole large drive takes about a minute. On a Mac's or a PC's own disk, Rust target folders can shrink to "
+            "less than half instead of being deleted: with compress=true nothing is lost and cargo rebuilds nothing."
         ),
         "annotations": {
             "readOnlyHint": False,
@@ -701,7 +701,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": (
                         "If true, looks at Rust target folders only, and apply=true compresses the items in `paths` in "
-                        "place instead of deleting them (macOS, APFS). Default false."
+                        "place instead of deleting them (macOS on APFS, Windows on NTFS). Default false."
                     ),
                     "default": False,
                 },

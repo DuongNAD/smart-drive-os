@@ -830,7 +830,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bloat.add_argument(
         "--compress",
         action="store_true",
-        help="Preview (or with --apply do) shrinking idle Rust target folders in place; cargo rebuilds nothing (macOS, APFS)",
+        help="Preview (or with --apply do) shrinking idle Rust target folders in place; cargo rebuilds nothing (macOS on APFS, Windows on NTFS)",
     )
     p_bloat.add_argument(
         "--apply", action="store_true", help="With --clean: permanently delete reclaimable items; with --compress: compress"

@@ -138,7 +138,7 @@ class TestSecretsInsideFiles(_Repo):
         self.write("tests/key.txt", text=KEY_BLOCK + "\n")
         self.write(".cargo/config.toml", text="link-args = \"publicKeyToken='6595b64144ccf1df' language='*'\"\n")
         self.write("messages_en_US.properties", text="prompt.password=Password:\n")
-        self.write("risk.md", text="ta" + "sk-proj-Move4-the-Old-build-Folder-away-Now9\n")
+        self.write("risk.md", text="task" + "-proj-Move4-the-Old-build-Folder-away-Now9\n")
         self.write(
             "samples.py",
             text=f'A = "gh" "p_"\nB = "{"gh" + "p_"}1234567890abcdefghijABCDEFGHIJKLMNOP"\n'

@@ -1,12 +1,13 @@
 """smart_drive.core.target_compress - Shrinks idle Rust target folders in place, without a rebuild.
 
-macOS can keep a file compressed on APFS: every program reads it as before and only the space it takes changes. A Rust
-target is mostly symbols and debug data and shrinks to less than half (10.8 GB to 4.3 GB on a real one), and cargo
-accepts it as it is, because names, sizes and dates stay the same.
+macOS on APFS and Windows on NTFS can keep a file compressed: every program reads it as before and only the space it
+takes changes. A Rust target is mostly symbols and debug data and shrinks to less than half (10.8 GB to 4.3 GB on a real
+one), and cargo accepts it as it is, because names, sizes and dates stay the same.
 
 `compress_targets` takes the report of `BloatScanner`: what the scanner keeps (a running program, files git tracks, a
-project worked on lately) stays as it is. Each folder is copied beside itself, compared, and exchanged with the copy in
-one step, so a stop at any moment leaves a whole target behind. Cargo's own locks are held meanwhile.
+project worked on lately) stays as it is. On macOS each folder is copied beside itself, compared, and exchanged with the
+copy in one step; on Windows `compact` changes one file after the other in place. Either way a stop at any moment leaves
+a whole target behind, and cargo's own locks are held meanwhile.
 
 Files written later are not compressed, so this suits projects that rest. exFAT has no such compression.
 """
@@ -24,6 +25,7 @@ import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from smart_drive.core.fsinfo import FilesystemInfo
+from smart_drive.core.ntfs_sizes import compressed_size
 
 DEFAULT_IDLE_DAYS = 7.0
 COPY_SUFFIX = ".smart-drive-compress"
@@ -33,6 +35,7 @@ _RENAME_SWAP = 0x2
 _SPARE_BYTES = 256 * 1024 * 1024
 # Less than this share left to compress is not worth a copy
 _WORTH_IT = 0.10
+_CLUSTER = 4096
 _LOCK_NAMES = frozenset({".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"})
 
 Inventory = Dict[str, Tuple[int, int, int, int]]
@@ -49,10 +52,11 @@ class _Skip(Exception):
 
 def unsupported_reason(fs_info: FilesystemInfo) -> Optional[str]:
     """Why folders on this volume cannot be compressed, None when they can."""
-    if sys.platform != "darwin":
-        return "Compressing a target folder works on macOS only"
-    if fs_info.fs_type != "apfs":
-        return f"{fs_info.display_name} cannot keep files compressed; it takes an APFS disk, such as the one of the Mac"
+    needed = {"darwin": "apfs", "win32": "ntfs"}.get(sys.platform)
+    if needed is None:
+        return "Compressing a target folder works on macOS and Windows only"
+    if fs_info.fs_type != needed:
+        return f"{fs_info.display_name} cannot keep files compressed here; it takes an {needed.upper()} disk, such as the system disk"
     return None
 
 
@@ -60,16 +64,23 @@ def disk_usage_of(path: str) -> Tuple[int, int, int]:
     """(bytes taken on the disk, bytes of the files, bytes of the files not compressed yet). Hard links count once."""
     taken = total = plain = 0
     seen = set()
-    for _, info in _walk(path):
+    for full, info in _walk(path):
         if not stat.S_ISREG(info.st_mode):
             continue
         if info.st_nlink > 1:
             if info.st_ino in seen:
                 continue
             seen.add(info.st_ino)
-        taken += getattr(info, "st_blocks", 0) * 512
         total += info.st_size
-        if not getattr(info, "st_flags", 0) & _UF_COMPRESSED:
+        if sys.platform == "win32":
+            kept = compressed_size(full, info.st_size)
+            taken += -(-kept // _CLUSTER) * _CLUSTER
+            # A file of one cluster has nothing to give back
+            compressed = kept < info.st_size or info.st_size <= _CLUSTER
+        else:
+            taken += info.st_blocks * 512
+            compressed = bool(getattr(info, "st_flags", 0) & _UF_COMPRESSED)
+        if not compressed:
             plain += info.st_size
     return taken, total, plain
 
@@ -124,11 +135,29 @@ def compress_targets(report: Dict[str, Any], fs_info: FilesystemInfo, dry_run: b
 
 
 def compress_tree(path: str) -> int:
-    """Exchanges the folder with a compressed copy of itself. Returns the bytes the copy takes on the disk.
+    """Compresses the files of a folder. Returns the bytes it takes on the disk then.
 
-    Raises _Skip when the folder is in use, changed meanwhile, or would gain nothing, and OSError when the copy failed;
-    the folder is then as it was.
+    Raises _Skip when the folder is in use, changed meanwhile, or would gain nothing, and OSError when it failed; every
+    file is then as it was.
     """
+    return _compress_in_place(path) if sys.platform == "win32" else _compress_by_copy(path)
+
+
+def _compress_in_place(path: str) -> int:
+    with _cargo_kept_out(path):
+        before = _inventory(path)
+        taken = disk_usage_of(path)[0]
+        _run_compact(path)
+        if _inventory(path) != before:
+            raise OSError("Names, sizes or dates of some files changed; cargo may build them again")
+        after = disk_usage_of(path)[0]
+    if after > taken * (1 - _WORTH_IT):
+        raise _Skip("no_gain", "Compressing it saves next to nothing")
+    return after
+
+
+def _compress_by_copy(path: str) -> int:
+    """Exchanges the folder with a compressed copy of itself."""
     copy = path + COPY_SUFFIX
     with _cargo_kept_out(path):
         # What an interrupted run left: a copy that was never used, or the folder that its copy replaced
@@ -159,7 +188,8 @@ def _walk(path: str) -> Iterator[Tuple[str, os.stat_result]]:
     while stack:
         with os.scandir(stack.pop()) as entries:
             for entry in entries:
-                info = entry.stat(follow_symlinks=False)
+                # What a listing says on Windows leaves out the hard links, and can be behind on size and date
+                info = os.lstat(entry.path) if sys.platform == "win32" else entry.stat(follow_symlinks=False)
                 yield entry.path, info
                 if stat.S_ISDIR(info.st_mode):
                     stack.append(entry.path)
@@ -179,8 +209,6 @@ def _inventory(path: str) -> Inventory:
 @contextmanager
 def _cargo_kept_out(path: str) -> Iterator[None]:
     """Holds the locks a build takes, in the folder itself and in <profile>/ and <triple>/<profile>/ below it."""
-    import fcntl
-
     handles: List[int] = []
     try:
         for base, dirs, files in os.walk(path):
@@ -189,14 +217,39 @@ def _cargo_kept_out(path: str) -> Iterator[None]:
             for name in _LOCK_NAMES.intersection(files):
                 handle = os.open(os.path.join(base, name), os.O_RDONLY)
                 handles.append(handle)
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise _Skip("in_use", "Cargo is building in it right now") from None
+                if not _lock(handle):
+                    raise _Skip("in_use", "Cargo is building in it right now")
         yield
     finally:
         for handle in handles:
             os.close(handle)
+
+
+def _lock(handle: int) -> bool:
+    """Takes the lock cargo takes on the file, until the handle is closed. False when cargo has it."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _run_compact(path: str) -> None:
+    """Windows 10 and later. /I goes on after a file that is open; the inventory and the sizes tell what came of it."""
+    program = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "compact.exe")
+    done = subprocess.run(
+        [program, "/C", "/S", "/A", "/I", "/Q", "/EXE:LZX", "*"], cwd=path,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", check=False,
+    )
+    if done.returncode != 0:
+        raise OSError(f"compact failed: {(done.stderr or done.stdout).strip()[-300:] or done.returncode}")
 
 
 def _copy_compressed(source: str, target: str) -> None:

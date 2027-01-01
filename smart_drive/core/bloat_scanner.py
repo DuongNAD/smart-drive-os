@@ -39,6 +39,7 @@ from smart_drive.core.junk_detector import (
     collect_registered_mcp_paths,
 )
 from smart_drive.core.learning_units import find_unit_root
+from smart_drive.core.ntfs_sizes import compressed_size
 from smart_drive.core.processes import executables_under_path, running_executable_paths
 from smart_drive.core.system_refs import SystemRefIndex, summarize_system_refs
 
@@ -270,10 +271,11 @@ def _mtime(path: str) -> float:
         return 0.0
 
 
-def _measure_tree(path: str, cluster_size: int) -> Tuple[int, int, int, int, float]:
+def _measure_tree(path: str, cluster_size: int, ask_ntfs: bool = False) -> Tuple[int, int, int, int, float]:
     """`measure_bloat_tree` and, last, when the tree was last written: its newest file, or the folder itself.
 
     The folder counts because npm unpacks packages with the date 1985, and only the folder shows the install.
+    `ask_ntfs` asks Windows what each file takes, which is slower: only a target folder may have been compressed.
     """
     newest = _mtime(path)
     file_count = 0
@@ -302,7 +304,8 @@ def _measure_tree(path: str, cluster_size: int) -> Tuple[int, int, int, int, flo
                             if getattr(info, "st_flags", 0) & _UF_COMPRESSED:
                                 allocated_bytes += info.st_blocks * 512
                             elif sz > 0 and cluster_size > 0:
-                                allocated_bytes += ((sz + cluster_size - 1) // cluster_size) * cluster_size
+                                kept = compressed_size(entry.path, sz) if ask_ntfs else sz
+                                allocated_bytes += ((kept + cluster_size - 1) // cluster_size) * cluster_size
                     except OSError:
                         continue
         except OSError:
@@ -568,7 +571,8 @@ class BloatScanner:
 
     def _make_finding(self, path: str, kind: str) -> Optional[BloatFinding]:
         rel = os.path.relpath(path, self.root).replace("\\", "/")
-        files, dirs, nominal, file_alloc, newest = _measure_tree(path, self.cluster_size)
+        ask_ntfs = kind == "rust-target" and sys.platform == "win32" and self.fs_info.fs_type == "ntfs"
+        files, dirs, nominal, file_alloc, newest = _measure_tree(path, self.cluster_size, ask_ntfs)
         dir_alloc = dirs * self.cluster_size
         total_phys = file_alloc + dir_alloc
         if total_phys < self.min_physical_bytes:
