@@ -41,7 +41,7 @@ from smart_drive.core.config import (
 )
 from smart_drive.core.duplicates import DuplicateDetector
 from smart_drive.core.exfat_compat import ExFatEngine
-from smart_drive.core.fsinfo import detect_filesystem, slack_cluster
+from smart_drive.core.fsinfo import FilesystemInfo, detect_filesystem, slack_cluster
 from smart_drive.core.junk_detector import JunkDetector, junk_type
 from smart_drive.core.mover import move_item
 from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
@@ -50,6 +50,7 @@ from smart_drive.indexer.db import DatabaseManager
 from smart_drive.indexer.excludes import FolderExcludes, load_rules
 from smart_drive.indexer.manager import IndexManager, files_rewritten, sync_index_after_moves
 from smart_drive.core.root import DriveRootNotFound, find_drive_root
+from smart_drive.core.target_compress import compress_targets, unsupported_reason
 from smart_drive.mcp.proxy import SmartDriveProxy
 from smart_drive.search.engine import SearchEngine
 from smart_drive.search.parser import SearchParams, apply_size_spec, parse_search_query
@@ -656,7 +657,8 @@ TOOLS: List[Dict[str, Any]] = [
             "`older_than_days` days, running programs, MCP servers, files git tracks, and folders another worktree "
             "links to. The default is a preview. To delete, show the user the preview, then call again with "
             "apply=true and `paths` set to the items they agreed to; deletion is permanent. Pass `directory` when you "
-            "can: a whole large drive takes about a minute."
+            "can: a whole large drive takes about a minute. On a Mac's own disk, Rust target folders can shrink to less "
+            "than half instead of being deleted: with compress=true nothing is lost and cargo rebuilds nothing."
         ),
         "annotations": {
             "readOnlyHint": False,
@@ -693,6 +695,14 @@ TOOLS: List[Dict[str, Any]] = [
                 "apply": {
                     "type": "boolean",
                     "description": "If true, permanently deletes the items in `paths`. Default false: preview only.",
+                    "default": False,
+                },
+                "compress": {
+                    "type": "boolean",
+                    "description": (
+                        "If true, looks at Rust target folders only, and apply=true compresses the items in `paths` in "
+                        "place instead of deleting them (macOS, APFS). Default false."
+                    ),
                     "default": False,
                 },
                 "paths": {
@@ -1959,6 +1969,7 @@ class SmartDriveMCPServer:
         older_than = self._parse_float(args.get("older_than_days"), default=14)
         min_mb = self._parse_float(args.get("min_mb"), default=50)
         kinds = [kind.lower() for kind in self._parse_list(args.get("kinds"))]
+        compress = self._parse_bool(args.get("compress"), default=False)
         unknown = [kind for kind in kinds if kind not in BLOAT_KINDS]
         if unknown:
             raise ValueError(f"Unknown kinds: {', '.join(unknown)}. Use: {', '.join(BLOAT_KINDS)}")
@@ -1971,6 +1982,8 @@ class SmartDriveMCPServer:
                 "apply=true needs `paths`: call ssd_bloat without apply, show the user the items, then pass the `path` "
                 "of each one they agreed to delete."
             )
+        if compress:
+            kinds = ["rust-target"]
 
         scanner = BloatScanner(
             root,
@@ -1980,6 +1993,9 @@ class SmartDriveMCPServer:
             min_idle_days=older_than,
             start_dir=start,
         )
+        unsupported = unsupported_reason(scanner.fs_info) if compress else None
+        if unsupported:
+            raise ValueError(f"{unsupported}. Call ssd_bloat without compress to see what can be deleted.")
         report = scanner.scan()
         findings = report["findings"]
         result: Dict[str, Any] = {
@@ -1988,6 +2004,9 @@ class SmartDriveMCPServer:
             "dry_run": not apply_mode,
             "older_than_days": older_than,
         }
+        if compress:
+            result.update(self._compress_bloat(report, scanner.fs_info, wanted if apply_mode else None, limit))
+            return result
         if apply_mode:
             result.update(self._delete_bloat(root, findings, wanted))
             return result
@@ -2033,6 +2052,48 @@ class SmartDriveMCPServer:
             ),
         })
         return result
+
+    def _compress_bloat(
+        self, report: Dict[str, Any], fs_info: FilesystemInfo, wanted: Optional[List[str]], limit: int
+    ) -> Dict[str, Any]:
+        """Compresses the `wanted` target folders of a fresh scan; lists what could be when `wanted` is None."""
+        if wanted is None:
+            plan = compress_targets(report, fs_info, dry_run=True)
+            return {
+                "compressible_count": plan["planned_count"],
+                "compressible_bytes": plan["planned_bytes"],
+                "compressible_size": format_bytes(plan["planned_bytes"]),
+                "compressible": [
+                    {"path": i["rel_path"], "size": format_bytes(i["before_bytes"]), "idle_days": i["idle_days"]}
+                    for i in plan["items"][:limit]
+                ],
+                "kept": [{"path": i["rel_path"], "kept": i["reason"], "why": i["detail"]} for i in plan["skipped"][:limit]],
+                "next_step": (
+                    "Show the user these folders. Compress the ones they agree to with compress=true, apply=true and "
+                    "`paths`." if plan["items"] else "Nothing to compress; `kept` says why each folder stays as it is."
+                ),
+            }
+        chosen = {os.path.normcase(self._resolve_safe_path(raw)): raw for raw in wanted}
+        found = [f for f in report["findings"] if os.path.normcase(f["path"]) in chosen]
+        done = compress_targets({"findings": found}, fs_info, dry_run=False)
+        known = {os.path.normcase(f["path"]) for f in found}
+        left = [{"path": i["rel_path"], "why": f"{i['reason']}: {i['detail']}"} for i in done["skipped"]]
+        left += [
+            {"path": i["rel_path"], "why": f"{i['reason']}: {i['detail']}"} for i in done["items"] if i["status"] != "COMPRESSED"
+        ]
+        left += [
+            {"path": raw, "why": "Not a Rust target folder found by this scan; use a `path` from the preview"}
+            for key, raw in chosen.items() if key not in known
+        ]
+        return {
+            "compressed": [
+                {"path": i["rel_path"], "before": format_bytes(i["before_bytes"]), "after": format_bytes(i["after_bytes"])}
+                for i in done["items"] if i["status"] == "COMPRESSED"
+            ],
+            "saved_bytes": done["saved_bytes"],
+            "saved_size": format_bytes(done["saved_bytes"]),
+            "not_compressed": left,
+        }
 
     def _delete_bloat(self, root: str, findings: List[Dict[str, Any]], wanted: List[str]) -> Dict[str, Any]:
         """Deletes the `wanted` items of a fresh scan; what is not reclaimable, or not an item, is left and named."""

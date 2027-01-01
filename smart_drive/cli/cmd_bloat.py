@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from smart_drive.core.bloat_scanner import BLOAT_KINDS, BloatScanner, purge_bloat
 from smart_drive.core.fsinfo import cluster_size_text
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
+from smart_drive.core.target_compress import DEFAULT_IDLE_DAYS, compress_targets, unsupported_reason
 from smart_drive.indexer.manager import sync_index_after_moves
 
 
@@ -22,6 +23,28 @@ def _fmt_size(num_bytes: int) -> str:
     if num_bytes >= 1024:
         return f"{num_bytes / 1024:.1f} KB"
     return f"{num_bytes} B"
+
+
+def _print_compression(done: Dict[str, Any]) -> None:
+    for item in done["skipped"]:
+        print(f"  kept       {item['rel_path']}: {item['detail']}")
+    for item in done["items"]:
+        status = item.get("status")
+        if status is None:
+            print(f"  would compress {_fmt_size(item['before_bytes']):>10}  {item['rel_path']}")
+        elif status == "COMPRESSED":
+            print(
+                f"  compressed {_fmt_size(item['before_bytes'])} -> {_fmt_size(item['after_bytes'])} "
+                f"in {item['seconds']:g}s  {item['rel_path']}"
+            )
+        else:
+            print(f"  {status.lower():<10} {item['rel_path']}: {item['detail']}")
+    if done["dry_run"]:
+        print(f"[DRY RUN] Would compress {done['planned_count']} folder(s) that take {_fmt_size(done['planned_bytes'])}.")
+        if done["planned_count"]:
+            print("Re-run with 'smart-drive bloat --compress --apply'. Nothing is deleted and cargo rebuilds nothing.")
+    else:
+        print(f"Saved {_fmt_size(done['saved_bytes'])} in {done['compressed_count']} folder(s), failed {done['failed_count']}.")
 
 
 def cmd_bloat(args: argparse.Namespace) -> int:
@@ -45,8 +68,17 @@ def cmd_bloat(args: argparse.Namespace) -> int:
     min_mb = float(getattr(args, "min_mb", 0.0) or 0.0)
     min_physical_bytes = max(0, int(min_mb * 1024 * 1024))
     want_clean = bool(getattr(args, "clean", False))
+    want_compress = bool(getattr(args, "compress", False))
     apply_mode = bool(getattr(args, "apply", False))
     as_json = bool(getattr(args, "json", False))
+
+    older_than = getattr(args, "older_than", None)
+    if want_compress:
+        if want_clean or (kinds is not None and kinds != ["rust-target"]):
+            sys.stderr.write("--compress works on Rust target folders, without --clean\n")
+            return 2
+        kinds = ["rust-target"]
+        older_than = DEFAULT_IDLE_DAYS if older_than is None else older_than
 
     start_dir: Optional[str] = getattr(args, "path", None)
     if start_dir:
@@ -60,12 +92,23 @@ def cmd_bloat(args: argparse.Namespace) -> int:
             root,
             kinds=kinds,
             min_physical_bytes=min_physical_bytes,
-            min_idle_days=float(getattr(args, "older_than", 0.0) or 0.0),
+            min_idle_days=float(older_than or 0.0),
             start_dir=start_dir,
         )
     except ValueError as exc:
         sys.stderr.write(f"{exc}\n")
         return 2
+    if want_compress:
+        unsupported = unsupported_reason(scanner.fs_info)
+        if unsupported:
+            sys.stderr.write(f"{unsupported}\n")
+            return 2
+        done = compress_targets(scanner.scan(), scanner.fs_info, dry_run=not apply_mode)
+        if as_json:
+            print(json.dumps(done, indent=2, ensure_ascii=False))
+        else:
+            _print_compression(done)
+        return 1 if done.get("failed_count") else 0
     report = scanner.scan()
 
     clean_result: Optional[Dict[str, Any]] = None

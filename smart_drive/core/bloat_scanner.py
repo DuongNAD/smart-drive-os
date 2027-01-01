@@ -100,6 +100,7 @@ _NON_BLOCKING_ANCESTORS: FrozenSet[str] = frozenset({
 })
 
 _SECONDS_PER_DAY = 86_400
+_UF_COMPRESSED = 0x20  # st_flags of a file macOS keeps compressed (`bloat --compress`): its size says nothing
 
 _CACHE_TAG_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
 _GIT_ENV_UNSET = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
@@ -298,7 +299,9 @@ def _measure_tree(path: str, cluster_size: int) -> Tuple[int, int, int, int, flo
                             newest = max(newest, info.st_mtime)
                             file_count += 1
                             nominal_bytes += sz
-                            if sz > 0 and cluster_size > 0:
+                            if getattr(info, "st_flags", 0) & _UF_COMPRESSED:
+                                allocated_bytes += info.st_blocks * 512
+                            elif sz > 0 and cluster_size > 0:
                                 allocated_bytes += ((sz + cluster_size - 1) // cluster_size) * cluster_size
                     except OSError:
                         continue

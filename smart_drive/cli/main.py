@@ -810,9 +810,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_bloat.add_argument(
         "--older-than",
         type=float,
-        default=0.0,
+        default=None,
         metavar="DAYS",
-        help="Keep items whose project was worked on in the last DAYS days (default: 0, keep none for that reason)",
+        help="Keep items whose project was worked on in the last DAYS days (default: 0, keep none for that reason; "
+        "7 with --compress)",
     )
     p_bloat.add_argument(
         "--kind",
@@ -826,7 +827,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Minimum physical allocated size in MB (default: 0)",
     )
     p_bloat.add_argument("--clean", action="store_true", help="Preview (or with --apply delete) reclaimable bloat items")
-    p_bloat.add_argument("--apply", action="store_true", help="With --clean: permanently delete reclaimable items")
+    p_bloat.add_argument(
+        "--compress",
+        action="store_true",
+        help="Preview (or with --apply do) shrinking idle Rust target folders in place; cargo rebuilds nothing (macOS, APFS)",
+    )
+    p_bloat.add_argument(
+        "--apply", action="store_true", help="With --clean: permanently delete reclaimable items; with --compress: compress"
+    )
     p_bloat.add_argument("--json", action="store_true", help="Output bloat report in JSON format")
 
     # 30. shield
