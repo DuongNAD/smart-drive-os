@@ -55,6 +55,24 @@ def _is_relative_to(path: Path, base: Path) -> bool:
         return False
 
 
+def _rename(src: str, dest: str) -> None:
+    """os.rename that also changes only the case of a name on every drive.
+
+    Windows answers `App` -> `app` on exFAT with success and keeps `App`, so the name is then changed by way of another.
+    """
+    respelled = os.path.lexists(dest) and os.path.samefile(src, dest)
+    os.rename(src, dest)
+    if not respelled or os.path.basename(dest) in os.listdir(os.path.dirname(dest)):
+        return
+    between = f"{dest}.{os.getpid()}.renaming"
+    os.rename(src, between)
+    try:
+        os.rename(between, dest)
+    except OSError:
+        os.rename(between, src)
+        raise
+
+
 def _move(src: str, dest: str) -> List[str]:
     """Moves src to dest with a single atomic os.rename when on the same device.
 
@@ -68,7 +86,7 @@ def _move(src: str, dest: str) -> List[str]:
     except OSError:
         same_dev = True
     if same_dev:
-        os.rename(src, dest)
+        _rename(src, dest)
     else:
         shutil.move(src, dest)
     return stopped

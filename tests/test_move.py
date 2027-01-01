@@ -102,6 +102,26 @@ class TestMove(_Drive):
         self.assertEqual([entry.name for entry in self.dev.iterdir()], ["App"])
         self.assertEqual(self.indexed(), ["03_Development_Projects/App/src/main.py"])
 
+    def test_a_change_of_case_is_made_where_windows_only_says_so(self) -> None:
+        """On exFAT, Windows answers the rename with success and keeps the old spelling."""
+        folder = self.dev / "Spelling"
+        (folder / "src").mkdir(parents=True)
+        new = folder.with_name("spelling")
+        if not new.exists():
+            self.skipTest("this drive tells App from app")
+        rename = os.rename
+
+        def like_windows_on_exfat(src: Any, dest: Any) -> None:
+            if str(src) != str(dest) and str(src).lower() != str(dest).lower():
+                rename(src, dest)
+
+        with patch("smart_drive.core.auto_zoner.os.rename", side_effect=like_windows_on_exfat):
+            move_item(str(self.root), str(folder), str(new), dry_run=False)
+        names = os.listdir(folder.parent)
+        self.assertIn("spelling", names)
+        self.assertEqual([name for name in names if "renaming" in name], [])
+        self.assertTrue((new / "src").is_dir())
+
     def test_undo_takes_back_a_change_of_case_only(self) -> None:
         self.assertEqual(self.run_cli("move", str(self.app), str(self.dev / "App"), "--apply")[0], 0)
         code, out, _ = self.run_cli("undo", "--apply")
