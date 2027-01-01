@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -46,11 +47,12 @@ from smart_drive.core.mover import move_item
 from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
 from smart_drive.core.relink import after_moves, relink
 from smart_drive.indexer.db import DatabaseManager
+from smart_drive.indexer.excludes import FolderExcludes, load_rules
 from smart_drive.indexer.manager import IndexManager, files_rewritten, sync_index_after_moves
 from smart_drive.core.root import DriveRootNotFound, find_drive_root
 from smart_drive.mcp.proxy import SmartDriveProxy
 from smart_drive.search.engine import SearchEngine
-from smart_drive.search.parser import apply_size_spec, parse_search_query
+from smart_drive.search.parser import SearchParams, apply_size_spec, parse_search_query
 
 # The MCP revisions that open with an `initialize` request, newest first: the client names the one it wants and the
 # server answers with the one it will speak for the whole process.
@@ -84,17 +86,30 @@ CACHE_TTL_MS = 300_000
 
 # Sent as InitializeResult.instructions: the MCP spec puts it at the top level of the result, which is where
 # clients look for it (it was nested inside serverInfo, so no client ever saw it).
+# What an agent reads before it has seen any tool: Claude Code lists only tool names until one is looked up, and cuts
+# these at 4,096 characters (2,048 in older versions); Codex reads the first 512 characters most of all. So the first
+# paragraph says by itself when to use which tool.
 SERVER_INSTRUCTIONS = (
-    "SmartDrive-OS MCP Server governs an external high-speed SSD formatted as exFAT with a "
-    "512KB cluster allocation unit. Hard rules for autonomous coding agents:\n"
-    "1. Never run recursive find, grep, dir /s, or Get-ChildItem on this SSD. Always use the ssd_search tool (<10ms).\n"
-    "2. Call ssd_update_index after writing or modifying files to update the FTS5 index.\n"
-    "3. Never delete or relocate the 6 standard taxonomies (01_AI_Models .. 06_Archives_Storage).\n"
-    "4. Never place symlinks or Windows-illegal characters (\\ / : * ? \" < > |) on the drive.\n"
-    "5. Keep small micro-files bundled to prevent 512KB cluster slack waste.\n"
-    "6. Search lessons and research with smart-drive search --kind slide|fact|capture \"<query>\" (MCP ssd_search kind/content).\n"
-    "7. Commit in small, atomic steps: one logical fix or feature per commit, paired with a regression test and a green test run, after checking ssd_gitignore (or smart-drive gitignore audit).\n"
-    "8. Never move or rename folders by hand: ssd_auto_organize relinks coding agents itself; after a manual move run `smart-drive relink <old> <new>`."
+    "Manages the files of one drive: an external SSD or any disk set up with SmartDrive-OS. Use these tools, not find, "
+    "du, mv or rm -rf, to:\n"
+    "- find a file or folder by name, type or size: ssd_search\n"
+    "- free space when the disk is full: ssd_bloat (target, node_modules, .venv), ssd_clean (junk), "
+    "ssd_find_duplicates; ssd_audit shows what takes space\n"
+    "- move or rename a folder without breaking agents, IDEs, worktrees and venvs: ssd_move\n"
+    "- check a .gitignore before a commit: ssd_gitignore\n"
+    "\n"
+    "How to work with them:\n"
+    "1. Tools that change files only preview until apply=true. Show the user the preview and apply what they agree to.\n"
+    "2. ssd_search knows names and paths, and the text of lessons and research (content, kind: slide, fact, capture...). "
+    "To look for text inside code, grep within that one project; never walk the drive from its root or a top-level "
+    "folder, which takes minutes.\n"
+    "3. After creating, moving or deleting files by other means, call ssd_update_index with their directory.\n"
+    "4. Never move or rename a folder by hand. ssd_move and ssd_auto_organize relink what remembers its path; after a "
+    "manual move run `smart-drive relink <old> <new>`. `smart-drive undo --apply` takes the latest move back.\n"
+    "5. Never delete or relocate the 6 standard folders (01_AI_Models .. 06_Archives_Storage).\n"
+    "6. On an exFAT drive: no symlinks, none of \\ / : * ? \" < > | in names (ssd_check_safety tells), and no "
+    "dependencies, virtualenvs or build output, since each small file takes a whole cluster, often 512 KB.\n"
+    "7. Commit in small, atomic steps: one logical change per commit, with a regression test and a green test run."
 )
 
 # Mistakes a client can make (bad path, unknown tool, no drive configured): one log line, not a traceback.
@@ -262,13 +277,12 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "ssd_search",
         "description": (
-            "MANDATORY FILE SEARCH: Instant sub-10ms multi-criteria search over 500,000+ files "
-            "using the local SQLite FTS5 index. ALWAYS use ssd_search to locate files, code, "
-            "models, or documents. DO NOT use recursive shell commands ('find', 'grep', 'dir /s', "
-            "'Get-ChildItem') on this external SSD, as walking the 512KB cluster exFAT filesystem "
-            "causes severe I/O thrashing and high latency. Supports keywords ('transformer'), "
-            "exact phrases ('\"llama 3\"'), prefix wildcards ('audit*'), extensions ('py,json'), "
-            "categories ('Code', 'AI Models'), directory scopes, and size filters ('>10MB')."
+            "Find files and folders anywhere on the drive by name, path, type, category or size, in milliseconds, from "
+            "an index of names. Use it instead of `find`, `dir /s`, `Get-ChildItem` or a recursive `ls`, which take "
+            "minutes on a large drive. It does not look inside code: to search for text, find the project here and "
+            "grep within it. Takes keywords ('transformer'), exact phrases ('\"llama 3\"'), prefixes ('audit*'), "
+            "extensions ('py,json'), categories ('Code', 'AI Models'), a directory and sizes ('>10MB'). "
+            "content=true or kind searches the text of lessons and research."
         ),
         "annotations": {
             "readOnlyHint": True,
@@ -462,9 +476,9 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "ssd_update_index",
         "description": (
-            "Performs fast incremental synchronization of the SQLite FTS5 search index (<50ms) "
-            "after creating, editing, or deleting files. Call this tool to keep the search index fresh. "
-            "NEVER use shell find or grep."
+            "Brings the search index up to date after files were created, edited, moved or deleted by other means "
+            "(the other tools here do it themselves). Pass the directory that changed: that takes well under a second, "
+            "while the whole drive can take over a minute, longer than some clients wait for an answer."
         ),
         "annotations": {
             "readOnlyHint": False,
@@ -542,8 +556,9 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "ssd_auto_organize",
         "description": (
-            "Autonomous drive auto-zoning, anti-slack rebalancing, and organization. Classifies loose items into "
-            "standard taxonomies, ensures shields, and syncs index. Moved folders stay usable by coding agents: the "
+            "Sorts the loose files and folders at the drive's root into the standard folders (01_AI_Models .. "
+            "06_Archives_Storage), choosing each place itself; to put one folder in a place you choose, use ssd_move. "
+            "Previews unless apply=true, and keeps the search index up to date. Moved folders stay usable by coding agents: the "
             "project and MCP server paths they remember are rewritten to the new places. Slack figures are worked out "
             "at the drive's real cluster size (cluster_size; cluster_size_source is 'detected', or 'assumed' when it "
             "could not be read and the 512KB exFAT cluster was used)."
@@ -580,8 +595,9 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "ssd_gitignore",
         "description": (
-            "Gitignore governance: audit and apply SmartDrive-managed .gitignore blocks per repo stack, "
-            "keep personal learning data out of public repositories, and optionally untrack committed junk."
+            "Checks the .gitignore of one repository or of all on the drive before a commit: secrets, personal "
+            "learning data, build output and system junk that git would track. Can also add a block of patterns for "
+            "the repository's stack, and take committed junk out of git while keeping the files."
         ),
         "annotations": {
             "readOnlyHint": False,
@@ -1207,7 +1223,36 @@ class SmartDriveMCPServer:
         }
         if result.warnings:
             response["warnings"] = result.warnings
+        if not result.total_count:
+            response["hint"] = self._why_nothing_found(db_path, params)
         return response
+
+    def _why_nothing_found(self, db_path: str, params: SearchParams) -> str:
+        """What an agent should know before it takes "no match" for "does not exist"."""
+        parts = ["No match in the index."]
+        if not (params.content or params.kind):
+            parts.append("It holds names and paths, not the text inside files.")
+        root = self._ensure_root()
+        try:
+            db = DatabaseManager(db_path, read_only=True)
+            try:
+                meta = dict(db.get_connection().execute("SELECT key, value FROM index_meta;").fetchall())
+            finally:
+                db.close()
+            latest = max(float(meta.get(key) or 0) for key in ("last_full_index", "last_incremental_index"))
+            if latest:
+                hours = max(0.0, time.time() - latest) / 3600
+                age = f"{hours / 24:.0f} days" if hours >= 48 else f"{hours:.0f} hours" if hours >= 2 else "under 2 hours"
+                parts.append(f"It was last updated {age} ago; for newer files call ssd_update_index with their directory.")
+        except (sqlite3.Error, ValueError) as err:
+            logger.debug("Age of the index not known: %s", err)
+        excludes = FolderExcludes(rules=load_rules(root))
+        left_out = excludes.why(params.directory.replace("\\", "/")) if params.directory else None
+        if left_out is not None:
+            parts.append(f"The directory asked for is left out of the index by '{left_out}'.")
+        elif excludes.rules:
+            parts.append(f"Folders left out of it by the user's rules: {', '.join(excludes.rules)}.")
+        return " ".join(parts)
 
     def handle_ssd_audit(self, args: Dict[str, Any]) -> Dict[str, Any]:
         sub_dir = args.get("sub_dir") or args.get("directory")

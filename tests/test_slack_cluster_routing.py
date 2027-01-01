@@ -465,8 +465,8 @@ class TestOrganizeSaysWhereItsClusterIsFrom(_Drive):
             result = self.call_tool("ssd_auto_organize")
         self.assertEqual((result["cluster_size"], result["cluster_size_source"]), (DETECTED, "detected"))
         self.assertIn("real cluster size", description)
-        # Every name it gives is a field of the result (or an argument of the tool), and it gives the two that matter
-        named = set(re.findall(r"[a-z]+(?:_[a-z]+)+", description))
+        # Every name it gives is a field of the result, an argument or another tool, and it gives the two that matter
+        named = set(re.findall(r"[a-z]+(?:_[a-z]+)+", description)) - {other["name"] for other in TOOLS}
         self.assertEqual(named - set(result) - set(tool["inputSchema"]["properties"]), set())
         self.assertEqual({"cluster_size", "cluster_size_source"} - named, set())
 
