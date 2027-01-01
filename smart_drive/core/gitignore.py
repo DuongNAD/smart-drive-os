@@ -10,6 +10,7 @@ untracks committed junk without deleting working files.
 from __future__ import annotations
 
 import collections
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 import difflib
 import fnmatch
@@ -20,9 +21,11 @@ import posixpath
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 from smart_drive.core.git_locks import NO_FSMONITOR
+from smart_drive.core.secret_scan import find_secrets_in_files
 
 GIT_TIMEOUT = 30
 GH_TIMEOUT = 5
@@ -48,6 +51,58 @@ DEPENDENCY_DIR_NAMES: FrozenSet[str] = frozenset({
     "site-packages",
     "__pypackages__",
 })
+
+# Build tools write these beside the project's manifest. Anywhere else a folder of that name is most likely source
+# code (`src/main/java/com/shop/build/`), and ignoring it would keep new code out of git without a word.
+OUTPUT_DIR_NAMES: FrozenSet[str] = frozenset({"build", "dist", "out", "target", "bin", "obj", "coverage"})
+# A virtual environment, unless it is the `env/` package of a game or a simulation
+ENV_DIR_NAMES: FrozenSet[str] = frozenset({"env"})
+_MANIFESTS: Tuple[str, ...] = (
+    "package.json", "tsconfig*.json", "deno.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements*.txt",
+    "conf.py", "pom.xml", "build.gradle*", "settings.gradle*", "build.xml", "cargo.toml", "*.csproj", "*.fsproj",
+    "*.vbproj", "*.vcxproj", "*.sln", "cmakelists.txt", "makefile", "meson.build", "go.mod", "composer.json",
+    "pubspec.yaml", "*.spec", ".classpath",
+)  # fmt: skip
+_OUTPUT_MARKERS: FrozenSet[str] = frozenset({"cmakecache.txt", "cachedir.tag", ".rustc_info.json"})
+_VENV_MARKERS: FrozenSet[str] = frozenset({"pyvenv.cfg", "conda-meta"})
+_SOURCE_EXTENSIONS: FrozenSet[str] = frozenset({
+    ".py", ".pyi", ".java", ".kt", ".kts", ".scala", ".groovy", ".rs", ".go", ".c", ".h", ".cc", ".cpp", ".hpp",
+    ".cs", ".fs", ".vb", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".rb", ".php", ".swift", ".sh", ".ps1", ".sql",
+})  # fmt: skip
+
+# Key and credential files by name. `.npmrc`, `.envrc` and `secrets.yaml` often hold settings only, so those are read
+# instead (secret_scan).
+SECRET_FILE_PATTERNS: List[str] = [
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.keystore",
+    "!debug.keystore",  # the public one of every Android project
+    "*.ppk",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    ".netrc",
+    "_netrc",
+    ".pypirc",
+    "credentials*.json",
+    "!credentials*.example.json",
+    "!credentials*.sample.json",
+    "!credentials*.template.json",
+    "!credentials*[Ss]chema*.json",
+    "client_secret*.json",
+    "*service-account*.json",
+    "*service_account*.json",
+    "*firebase-adminsdk*.json",
+    "secrets.json",
+    ".streamlit/secrets.toml",
+    "local.settings.json",
+    "kubeconfig",
+    "*.kubeconfig",
+]
 
 _GH_AUTH_CACHE: Optional[bool] = None
 _GH_VISIBILITY_CACHE: Dict[str, str] = {}
@@ -76,6 +131,7 @@ BASE_PATTERNS: List[str] = [
     "*.log",
     "*.tmp",
     "*.bak",
+    "*.bak.smart-drive",
     "*.swp",
     "*.swo",
     # agent scratch (e.g. Antigravity teamwork runs); agent skills, workflows and rules stay tracked
@@ -83,16 +139,22 @@ BASE_PATTERNS: List[str] = [
     "!**/.agents/skills/",
     "!**/.agents/workflows/",
     "!**/.agents/rules/",
+    "!**/.agents/AGENTS.md",
     ".claude/settings.local.json",
+    ".claude/worktrees/",
+    "CLAUDE.local.md",
     # secrets
     ".env",
     ".env.*",
     "!.env.example",
     "!.env.sample",
     "!.env.template",
-    "*.pem",
-    "*.key",
-    "credentials*.json",
+    "!.env.dist",
+    "!.env.defaults",
+    "!.env.*.example",
+    "!.env.*.sample",
+    "!.env.*.template",
+    *SECRET_FILE_PATTERNS,
     # SmartDrive runtime
     ".smart_drive/",
     # node_modules on exFAT
@@ -106,16 +168,19 @@ STACK_PATTERNS: Dict[str, List[str]] = {
         "*.py[cod]",
         "*$py.class",
         ".venv/",
+        ".venv-*/",
         "venv/",
         "env/",
         "ENV/",
         "build/",
         "dist/",
         "*.egg-info/",
+        ".eggs/",
         ".pytest_cache/",
         ".mypy_cache/",
         ".ruff_cache/",
         ".coverage",
+        "coverage.xml",
         "htmlcov/",
         ".tox/",
         ".nox/",
@@ -123,12 +188,21 @@ STACK_PATTERNS: Dict[str, List[str]] = {
     ],
     "node": [
         "dist/",
+        "build/",
         "out/",
+        "coverage/",
         ".next/",
         ".nuxt/",
+        ".svelte-kit/",
+        ".vite/",
+        ".parcel-cache/",
         ".cache/",
         ".turbo/",
+        ".vercel/",
+        ".expo/",
         ".npm/",
+        ".eslintcache",
+        "*.tsbuildinfo",
     ],
     "jupyter": [
         ".ipynb_checkpoints/",
@@ -138,6 +212,11 @@ STACK_PATTERNS: Dict[str, List[str]] = {
         "*.class",
         ".gradle/",
         "build/",
+        # a package may be called `build` or `target`
+        "!**/src/*/java/**/build/",
+        "!**/src/*/java/**/target/",
+        "!**/src/*/kotlin/**/build/",
+        "!**/src/*/kotlin/**/target/",
     ],
     "rust": [
         "target/",
@@ -145,6 +224,9 @@ STACK_PATTERNS: Dict[str, List[str]] = {
     "dotnet": [
         "bin/",
         "obj/",
+        ".vs/",
+        "TestResults/",
+        "*.csproj.user",
     ],
     "latex": [
         "*.aux",
@@ -234,6 +316,31 @@ def _git(path: str, *args: str) -> Tuple[int, str, str]:
         return 1, "", str(exc)
 
 
+def _list_files(repo_path: str, *args: str) -> List[str]:
+    """What `git ls-files` lists. -z, because without it git writes `Bài/.env` as `"B\\303\\240i/.env"`."""
+    code, out, _ = _git(repo_path, "ls-files", "-z", *args)
+    return [name for name in out.split("\0") if name] if code == 0 else []
+
+
+def _check_ignore(repo_path: str, paths: Sequence[str], *config: str) -> List[Tuple[str, str, str, str]]:
+    """(file the rule is in, line number, rule, path) for each path that a rule matches, as git itself judges."""
+    if not paths:
+        return []
+    try:
+        res = subprocess.run(
+            ["git", *NO_FSMONITOR, *config, "-C", repo_path, "check-ignore", "--no-index", "-v", "-z", "--stdin"],
+            input="\0".join(paths).encode("utf-8", errors="replace"),
+            capture_output=True,
+            timeout=GIT_TIMEOUT,
+            env=dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0"),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    parts = res.stdout.decode("utf-8", errors="replace").split("\0")
+    return list(zip(parts[0::4], parts[1::4], parts[2::4], parts[3::4]))
+
+
 def git_available() -> bool:
     """True if git executable is available on PATH."""
     return shutil.which("git") is not None
@@ -285,9 +392,7 @@ def detect_stacks(repo_path: str) -> List[str]:
     # If git is available, also inspect tracked files (instant, covers nested model weights or tex docs)
     tracked_files: List[str] = []
     if os.path.exists(os.path.join(repo_path, ".git")):
-        code, out, _ = _git(repo_path, "ls-files")
-        if code == 0 and out.strip():
-            tracked_files = [f.strip() for f in out.splitlines() if f.strip()]
+        tracked_files = _list_files(repo_path)
 
     all_rel_paths = set(f[0] for f in shallow_files) | set(tracked_files)
 
@@ -378,8 +483,12 @@ def generate_managed_block(
     stacks: Sequence[str],
     newline: str = "\n",
     intentional_files: Optional[Sequence[str]] = None,
+    source_folders: Sequence[str] = (),
 ) -> str:
-    """Builds the SmartDrive-managed .gitignore block for given stacks."""
+    """Builds the SmartDrive-managed .gitignore block for given stacks.
+
+    `source_folders` are folders of source code that share a name with build output; they stay visible to git.
+    """
     lines: List[str] = [
         MANAGED_HEADER,
         "# Base patterns (exFAT, OS metadata, agent scratch, secrets, runtime)",
@@ -413,6 +522,9 @@ def generate_managed_block(
                     if not pat.startswith("#") and not pat.startswith("!"):
                         seen_patterns.add(pat)
 
+    if source_folders:
+        lines += ["", "# Source code in folders named like build output", *_keep_visible(source_folders)]
+
     lines.append(MANAGED_FOOTER)
     return newline.join(lines) + newline
 
@@ -425,38 +537,24 @@ def detect_line_ending(content: str) -> str:
 
 
 def merge_managed_block(existing_content: str, managed_block: str, newline: str = "\n") -> str:
-    """Inserts or replaces the SmartDrive managed block in .gitignore content.
+    """Puts the SmartDrive managed block first in .gitignore content, in place of an older one.
 
-    Preserves user lines outside the block and maintains original line endings.
+    The last rule that matches decides, so the user's own lines below the block have the last word: a `!public.pem`
+    of theirs counts. They and their line endings stay as they are.
     """
-    if not existing_content:
-        return managed_block
-
-    if MANAGED_HEADER in existing_content and MANAGED_FOOTER in existing_content:
-        start_idx = existing_content.find(MANAGED_HEADER)
-        end_idx = existing_content.find(MANAGED_FOOTER) + len(MANAGED_FOOTER)
-
-        # Consume any newline immediately after footer in original text
-        if existing_content[end_idx:end_idx + 2] == "\r\n":
-            end_idx += 2
-        elif existing_content[end_idx:end_idx + 1] == "\n":
-            end_idx += 1
-
-        before = existing_content[:start_idx]
-        after = existing_content[end_idx:]
-
-        result = before + managed_block
-        if after:
-            result += after
-        return result
-    else:
-        result = existing_content
-        if not (result.endswith("\n") or result.endswith("\r")):
-            result += newline
-        if not result.endswith(newline + newline):
-            result += newline
-        result += managed_block
-        return result
+    bom = "\ufeff" if existing_content.startswith("\ufeff") else ""
+    user = existing_content[len(bom):]
+    start = user.find(MANAGED_HEADER)
+    end = user.find(MANAGED_FOOTER, start) if start >= 0 else -1
+    if end >= 0:
+        before, after = user[:start], user[end + len(MANAGED_FOOTER):].lstrip("\r\n")
+        user = before.rstrip("\r\n") + (newline * 2 if before.strip() and after else "") + after
+    user = user.lstrip("\r\n")
+    if not user.strip():
+        return bom + managed_block
+    if not user.endswith(("\n", "\r")):
+        user += newline
+    return bom + managed_block + newline + user
 
 
 # -----------------------------------------------------------------------------
@@ -764,6 +862,130 @@ def resolve_managed_patterns(
 
 
 # -----------------------------------------------------------------------------
+# Source code in folders named like build output
+# -----------------------------------------------------------------------------
+
+def _keep_visible(folders: Sequence[str]) -> List[str]:
+    """The .gitignore lines that bring these folders back, each only at its own place."""
+    return ["!/" + re.sub(r"([*?[])", r"[\1]", folder) + "/" for folder in folders]
+
+
+def _is_source_file(rel_path: str) -> bool:
+    name = rel_path.rsplit("/", 1)[-1].lower()
+    if name.endswith((".d.ts", ".min.js")):
+        return False
+    ext = posixpath.splitext(name)[1]
+    # A .js may be written by hand or by a bundler: below `src` it is written by hand
+    return ext in _SOURCE_EXTENSIONS or (ext in (".js", ".mjs", ".cjs") and "src" in rel_path.lower().split("/")[:-1])
+
+
+def _names_in(folder: str) -> Set[str]:
+    try:
+        return {name.lower() for name in os.listdir(folder)}
+    except OSError:
+        return set()
+
+
+def _is_build_output(repo_path: str, folder: str) -> bool:
+    """Whether a folder called `build`, `target`, `env`... is what its name says."""
+    full = os.path.join(repo_path, folder)
+    inside = _names_in(full)
+    if folder.rsplit("/", 1)[-1].lower() in ENV_DIR_NAMES:
+        return bool(inside & _VENV_MARKERS) or any(
+            os.path.exists(os.path.join(full, scripts, "activate")) for scripts in ("bin", "Scripts")
+        )
+    if inside & (_OUTPUT_MARKERS | _VENV_MARKERS):
+        return True
+    return any(fnmatch.fnmatchcase(name, m) for name in _names_in(os.path.dirname(full)) for m in _MANIFESTS)
+
+
+def _holds_source(repo_path: str, folder: str, limit: int = 2000) -> bool:
+    seen = 0
+    for current, _, names in os.walk(os.path.join(repo_path, folder)):
+        rel = os.path.relpath(current, repo_path).replace(os.sep, "/")
+        if any(_is_source_file(f"{rel}/{name}") for name in names):
+            return True
+        seen += len(names) + 1
+        if seen > limit:
+            return False
+    return False
+
+
+def _hidden_by_the_block(repo_path: str, names: Set[str]) -> List[str]:
+    """Folders with one of these names that git does not see because of a line in the managed block."""
+    try:
+        lines = Path(repo_path, ".gitignore").read_text(encoding="utf-8", errors="replace").splitlines()
+        first, last = lines.index(MANAGED_HEADER) + 1, lines.index(MANAGED_FOOTER) + 1
+    except (OSError, ValueError):
+        return []
+    ignored = _list_files(repo_path, "--others", "--ignored", "--exclude-standard", "--directory")
+    folders = [
+        path.rstrip("/")
+        for path in ignored
+        if path.endswith("/") and path.rstrip("/").rsplit("/", 1)[-1].lower() in names
+    ]
+    return [
+        path
+        for source, number, _, path in _check_ignore(repo_path, folders)
+        if source == ".gitignore" and number.isdigit() and first < int(number) < last
+    ]
+
+
+def find_source_folders(repo_path: str, files: Sequence[str], patterns: Sequence[str]) -> Tuple[List[str], List[str]]:
+    """Folders of source code that the patterns would ignore for their name.
+
+    `files` are those git tracks or would add. Returns (all such folders, those that are hidden from git right now).
+    """
+    names = {p.rstrip("/").lower() for p in patterns if p.endswith("/")} & (OUTPUT_DIR_NAMES | ENV_DIR_NAMES)
+    if not names:
+        return [], []
+    verdicts: Dict[str, bool] = {}
+    found: Set[str] = set()
+    for path in files:
+        parts = path.split("/")
+        lower = [part.lower() for part in parts[:-1]]
+        if names.isdisjoint(lower) or not DEPENDENCY_DIR_NAMES.isdisjoint(lower) or not _is_source_file(path):
+            continue
+        for depth, name in enumerate(lower, 1):
+            if name in names:
+                folder = "/".join(parts[:depth])
+                if folder not in verdicts:
+                    verdicts[folder] = _is_build_output(repo_path, folder)
+                if verdicts[folder]:
+                    break  # what lies below is output too
+                found.add(folder)
+    hidden = [
+        folder
+        for folder in _hidden_by_the_block(repo_path, names)
+        if not _is_build_output(repo_path, folder) and _holds_source(repo_path, folder)
+    ]
+    return sorted(found | set(hidden)), sorted(hidden)
+
+
+def newly_ignored(new_content: str, visible_files: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """Of the files git would add today, those a new .gitignore hides: {pattern: {count, sample}}.
+
+    git itself judges, in an empty repository made for it, so the answer is what will happen.
+    """
+    if not visible_files:
+        return {}
+    hidden: Dict[str, Dict[str, Any]] = {}
+    with tempfile.TemporaryDirectory(prefix="smart_drive_ignore_") as scratch:
+        if _git(scratch, "init", "-q", "--template=")[0] != 0:
+            return {}
+        _write_text_in_place(os.path.join(scratch, ".gitignore"), new_content)
+        judged = _check_ignore(scratch, visible_files, "-c", f"core.excludesFile={os.devnull}")
+    for _, _, pattern, path in judged:
+        if pattern.startswith("!"):
+            continue
+        entry = hidden.setdefault(pattern, {"count": 0, "sample": []})
+        entry["count"] += 1
+        if len(entry["sample"]) < 3:
+            entry["sample"].append(path)
+    return dict(sorted(hidden.items(), key=lambda item: -item[1]["count"]))
+
+
+# -----------------------------------------------------------------------------
 # Remote analysis (zero network calls)
 # -----------------------------------------------------------------------------
 
@@ -834,6 +1056,9 @@ class GitignoreAuditResult:
     tracked_secrets: List[Dict[str, Any]] = field(default_factory=list)
     intentional_files: List[str] = field(default_factory=list)
     omitted_patterns: Dict[str, str] = field(default_factory=dict)
+    # Passwords, tokens and keys inside files that stay in git: [{path, line, what}]. None: git could not search.
+    secrets_in_files: Optional[List[Dict[str, Any]]] = field(default_factory=list)
+    hidden_source: List[str] = field(default_factory=list)  # source folders the managed block hides today
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -852,6 +1077,8 @@ class GitignoreApplyResult:
     untracked_files: List[str]
     intentional_files: List[str] = field(default_factory=list)
     omitted_patterns: Dict[str, str] = field(default_factory=dict)
+    newly_ignored: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # {pattern: {count, sample}}
+    source_folders: List[str] = field(default_factory=list)  # named like build output, kept visible
     error: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -1019,25 +1246,16 @@ def get_configured_git_owner(
 
 
 def is_secret_path(rel_path: str) -> bool:
-    """True if rel_path matches .env-like or secret credential files."""
-    norm = rel_path.replace("\\", "/")
-    filename = norm.split("/")[-1].lower()
+    """True if rel_path is an .env-like file, a key store or a credential file by its name."""
+    norm = rel_path.replace("\\", "/").lower()
+    filename = norm.split("/")[-1]
 
-    # Exclude templates and examples
-    if (
-        filename in (".env.example", ".env.sample", ".env.template")
-        or filename.endswith(".example")
-        or filename.endswith(".template")
-    ):
+    # Templates and examples show the names, not the values
+    if filename.endswith((".example", ".sample", ".template")):
         return False
-
     if filename == ".env" or filename.startswith(".env."):
-        return True
-    if filename.endswith(".pem") or filename.endswith(".key"):
-        return True
-    if fnmatch.fnmatchcase(filename, "credentials*.json"):
-        return True
-    return False
+        return filename not in (".env.dist", ".env.defaults")
+    return check_path_against_patterns(norm, SECRET_FILE_PATTERNS) is not None
 
 
 def extract_secret_var_names(full_path: str, filename: Optional[str] = None) -> List[str]:
@@ -1149,15 +1367,15 @@ def audit_repo(
         is_public, _ = is_remote_possibly_public(remote_url)
 
     # Tracked files & intentional files detection
-    code, out, _ = _git(repo_path, "ls-files")
-    tracked_files: List[str] = []
-    if code == 0 and out.strip():
-        tracked_files = [f.strip() for f in out.splitlines() if f.strip()]
+    tracked_files = _list_files(repo_path)
+    new_files = _list_files(repo_path, "--others", "--exclude-standard")
 
     intentional_set = find_intentional_files(repo_path, tracked_files, keep_patterns=keep_patterns)
     intentional_files = sorted(list(intentional_set))
 
     effective_patterns, omitted_patterns = resolve_managed_patterns(recommended, intentional_files)
+    source_folders, hidden_source = find_source_folders(repo_path, [*tracked_files, *new_files], effective_patterns)
+    effective_patterns += _keep_visible(source_folders)
 
     # Missing patterns check (third-party repos manage their own .gitignore)
     if owner_class == "third-party" and not include_third_party_junk:
@@ -1197,6 +1415,10 @@ def audit_repo(
 
     personal_data_at_risk = bool(tracked_personal_data and is_public)
 
+    secrets_in_files: Optional[List[Dict[str, Any]]] = []
+    if (tracked_files or new_files) and owner_class != "third-party":
+        secrets_in_files = find_secrets_in_files(repo_path, skip=[s["path"] for s in tracked_secrets])
+
     return GitignoreAuditResult(
         repo=repo_path,
         has_gitignore=has_gitignore,
@@ -1215,6 +1437,8 @@ def audit_repo(
         tracked_secrets=tracked_secrets,
         intentional_files=intentional_files,
         omitted_patterns=omitted_patterns,
+        secrets_in_files=secrets_in_files,
+        hidden_source=hidden_source,
     )
 
 
@@ -1247,15 +1471,17 @@ def audit_all(
             counter = collections.Counter(remote_owners)
             cfg_owner = counter.most_common(1)[0][0]
 
-    return [
-        audit_repo(
+    def _audit(rp: str) -> GitignoreAuditResult:
+        return audit_repo(
             rp,
             configured_owner=cfg_owner,
             include_third_party_junk=include_third_party_junk,
             keep_patterns=keep_patterns,
         )
-        for rp in repo_paths
-    ]
+
+    # Nearly all of it is waiting for git
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(_audit, repo_paths))
 
 
 def apply_repo(
@@ -1291,18 +1517,20 @@ def apply_repo(
         except OSError as e:
             raise ValueError(f"Cannot read .gitignore: {e}")
 
-    code, out, _ = _git(repo_path, "ls-files")
-    tracked_files: List[str] = []
-    if code == 0 and out.strip():
-        tracked_files = [f.strip() for f in out.splitlines() if f.strip()]
+    tracked_files = _list_files(repo_path)
+    new_files = _list_files(repo_path, "--others", "--exclude-standard")
 
     intentional_set = find_intentional_files(repo_path, tracked_files, keep_patterns=keep_patterns)
     intentional_files = sorted(list(intentional_set))
 
     recommended = get_recommended_patterns(stacks)
     effective_patterns, omitted_patterns = resolve_managed_patterns(recommended, intentional_files)
+    source_folders, _ = find_source_folders(repo_path, [*tracked_files, *new_files], effective_patterns)
+    effective_patterns += _keep_visible(source_folders)
 
-    managed_block = generate_managed_block(stacks, newline=newline, intentional_files=intentional_files)
+    managed_block = generate_managed_block(
+        stacks, newline=newline, intentional_files=intentional_files, source_folders=source_folders
+    )
     new_content = merge_managed_block(old_content, managed_block, newline=newline)
 
     # Diff calculation
@@ -1319,6 +1547,7 @@ def apply_repo(
         if check_path_against_patterns(f, effective_patterns) or is_secret_path(f):
             tracked_matching.append(f)
 
+    hidden = newly_ignored(new_content, new_files)
     applied = False
     if not dry_run:
         _write_text_in_place(gi_path, new_content)
@@ -1343,6 +1572,8 @@ def apply_repo(
         untracked_files=tracked_matching if untrack else [],
         intentional_files=intentional_files,
         omitted_patterns=omitted_patterns,
+        newly_ignored=hidden,
+        source_folders=source_folders,
     )
 
 
@@ -1378,6 +1609,8 @@ __all__ = [
     "audit_all",
     "apply_repo",
     "find_intentional_files",
+    "find_source_folders",
+    "newly_ignored",
     "find_nearest_package_json",
     "extract_package_json_references",
     "resolve_managed_patterns",

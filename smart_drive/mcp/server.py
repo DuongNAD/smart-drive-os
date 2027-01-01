@@ -595,9 +595,10 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "ssd_gitignore",
         "description": (
-            "Checks the .gitignore of one repository or of all on the drive before a commit: secrets, personal "
-            "learning data, build output and system junk that git would track. Can also add a block of patterns for "
-            "the repository's stack, and take committed junk out of git while keeping the files."
+            "Checks the .gitignore of one repository or of all on the drive before a commit: secret files, passwords "
+            "and keys written inside files (place only, never the value), personal learning data, build output and "
+            "system junk that git would track. Can also add a block of patterns for the repository's stack, and take "
+            "committed junk out of git while keeping the files. A preview lists the files git would stop showing."
         ),
         "annotations": {
             "readOnlyHint": False,
@@ -1853,6 +1854,7 @@ class SmartDriveMCPServer:
                     ),
                     "repos_with_junk": sum(1 for r in results if r.tracked_junk_count > 0),
                     "repos_with_secrets": sum(1 for r in results if r.tracked_secrets),
+                    "repos_with_secrets_in_files": sum(1 for r in results if r.secrets_in_files),
                     "repos_with_personal_data_at_risk": sum(1 for r in results if r.personal_data_at_risk),
                     "remote_missing": sum(1 for r in results if r.visibility == "missing"),
                     "top_offenders": [
@@ -1879,6 +1881,9 @@ class SmartDriveMCPServer:
                         "tracked_personal_data": r.tracked_personal_data,
                         "personal_data_at_risk": r.personal_data_at_risk,
                         "tracked_secrets": r.tracked_secrets,
+                        # Inside files that stay in git: place and kind, never the value
+                        "secrets_in_files": r.secrets_in_files[:10] if r.secrets_in_files is not None else "not searched",
+                        "hidden_source": r.hidden_source,
                         "intentional_files": r.intentional_files,
                         "omitted_patterns": r.omitted_patterns,
                         "remote": r.remote,
@@ -1905,6 +1910,9 @@ class SmartDriveMCPServer:
                 "untracked_files": res.untracked_files[:20],
                 "intentional_files": res.intentional_files,
                 "omitted_patterns": res.omitted_patterns,
+                # Files git shows today and will not after this: none should be the user's own work
+                "newly_ignored": dict(list(res.newly_ignored.items())[:15]),
+                "source_folders_kept": res.source_folders,
                 "diff_lines_count": len(diff_lines),
                 "diff_preview": diff_lines[:15],
             }

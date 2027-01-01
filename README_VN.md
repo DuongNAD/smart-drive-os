@@ -307,7 +307,7 @@ python -m smart_drive init --profile ai-developer
 <details>
 <summary>Quản trị Gitignore</summary>
 
-`smart-drive gitignore` kiểm toán và áp dụng `.gitignore` theo stack cho các kho Git trên ổ đĩa (<5ms cho Python, Node.js, Jupyter, Java, Rust, .NET, LaTeX, AI Models, Learning). Hệ thống duy trì khối quản lý idempotent (chạy lại nhiều lần vẫn cho cùng kết quả) giữa `# >>> smart-drive managed (do not edit inside) >>>` và `# <<< smart-drive managed <<<`, bảo toàn quy tắc riêng và CRLF/LF:
+`smart-drive gitignore` kiểm toán và áp dụng `.gitignore` theo stack cho các kho Git trên ổ đĩa (<5ms cho Python, Node.js, Jupyter, Java, Rust, .NET, LaTeX, AI Models, Learning). Hệ thống duy trì khối quản lý idempotent (chạy lại nhiều lần vẫn cho cùng kết quả) giữa `# >>> smart-drive managed (do not edit inside) >>>` và `# <<< smart-drive managed <<<`, đặt ở đầu file nên quy tắc bạn tự viết bên dưới luôn có tiếng nói cuối cùng; các quy tắc đó và CRLF/LF được giữ nguyên:
 - **Phòng thủ Cluster Slack exFAT**: Loại trừ `**/.agents/*` (500+ tệp nháp chiếm >260 MB trên cluster 512 KB; `.agents/skills/`, `.agents/workflows/`, `.agents/rules/` vẫn giữ), `.claude/settings.local.json`, `__pycache__/`, `.pytest_cache/`, `node_modules/`, `target/`/`dist/`/`bin/`/`obj/`.
 - **Bảo vệ hợp đồng `personal-data` của Constellation**: Khóa `.vega/`, `**/progress.jsonl`, `aurora-progress-*.jsonl`, `orion-attempts.jsonl`, `**/polaris/.cache/`, `**/polaris/captures/`, `.polaris/` và `.sirius/`, cảnh báo nếu bị track trong repo công khai hoặc chưa có remote.
 
@@ -320,7 +320,9 @@ smart-drive gitignore apply D:\teamwork_projects\my_project --yes --untrack
 - **Phân loại quyền sở hữu**: Tự chia thành `own` (khớp `--owner`, `SMART_DRIVE_GIT_OWNER`, `smartdrive.owner` hoặc chủ sở hữu phổ biến nhất), `third-party` (`open_source/`, `vendor/`, `third_party/` hoặc khác chủ sở hữu—tôn trọng `dist/`/`build/` gốc) và `local` (không có remote).
 - **Kiểm tra Visibility qua GitHub CLI (`gh`)**: Truy vấn `public`, `private`, `internal` hoặc `missing` ("remote not found on GitHub") có cache theo phiên, tránh báo động giả trên repo private hoặc remote đã xóa.
 - **Bảo toàn file build chủ đích & Keep list**: Tệp trong `package.json` (`bin`, `main`, `module`, `types`, `exports`), phủ định (`!dist/bundle.mjs`) hoặc `smartdrive.keep` / `--keep <mẫu>` không bị báo rác hay untrack. Với tệp chủ đích trong `dist/`, khối quản lý sinh `<dir>/*` kèm `!<file>` (hoặc lược bỏ mẫu nếu lồng sâu).
-- **Kiểm toán secret & Untrack an toàn**: Phát hiện `.env`, `.env.*`, `*.pem`, `*.key`, `credentials*.json` bị track và **chỉ hiện tên biến / key** (không lộ giá trị). `--untrack` chạy `git rm -r --cached` (giữ tệp trên đĩa) và từ chối nếu có staged chưa commit.
+- **Không giấu mã nguồn**: thư mục `build/`, `out/`, `target/`, `bin/` hoặc `env/` có mã nguồn mà không nằm cạnh file dự án (hoặc không phải virtualenv) được thêm dòng `!/đường-dẫn/`. Bản xem trước liệt kê mọi file git sẽ không còn hiện, và audit nêu tên mã nguồn mà khối cũ đang che.
+- **Mật khẩu & khóa nằm trong file**: audit đọc các file git đang track hoặc sắp thêm, nêu file và dòng có khóa riêng, token dạng đã biết, hoặc thiết lập như `jwt.secret` với giá trị trông như thật. Không bao giờ in giá trị, cũng không ignore hay untrack file đó.
+- **Kiểm toán secret & Untrack an toàn**: Phát hiện `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.jks`, `id_rsa`, `credentials*.json`, file service account... bị track và **chỉ hiện tên biến / key** (không lộ giá trị); bỏ qua file mẫu (`.env.example`, `.env.dist`). `--untrack` chạy `git rm -r --cached` (giữ tệp trên đĩa) và từ chối nếu có staged chưa commit.
 
 </details>
 

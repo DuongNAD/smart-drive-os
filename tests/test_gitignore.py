@@ -223,7 +223,7 @@ class TestGitignoreBlockManagement(unittest.TestCase):
         merged = merge_managed_block(user_content, managed_block, newline="\r\n")
 
         # Must preserve original user rules
-        self.assertTrue(merged.startswith("# My Custom Rules\r\nmy_secret_dir/\r\n*.local\r\n"))
+        self.assertTrue(merged.endswith("\r\n\r\n# My Custom Rules\r\nmy_secret_dir/\r\n*.local\r\n"))
         # Must contain managed header and footer
         self.assertIn(MANAGED_HEADER, merged)
         self.assertIn(MANAGED_FOOTER, merged)
@@ -328,7 +328,7 @@ class TestGitignoreGovernanceWorkflow(unittest.TestCase):
         self.assertTrue(gi_path.exists())
 
         content = gi_path.read_text(encoding="utf-8")
-        self.assertTrue(content.startswith("my_custom_user_rule/\n"))
+        self.assertTrue(content.endswith("\n\nmy_custom_user_rule/\n"))
         self.assertIn(MANAGED_HEADER, content)
         self.assertIn(MANAGED_FOOTER, content)
         self.assertIn("**/.agents/*", content)
@@ -509,7 +509,7 @@ class TestGitignoreGovernanceWorkflow(unittest.TestCase):
                 self.assertTrue(res.applied)
                 data = gi_path.read_bytes()
                 self.assertNotIn(b"\r\r\n", data)
-                self.assertTrue(data.startswith(b"my_rule/" + eol + b"*.local" + eol))
+                self.assertTrue(data.endswith(eol + eol + b"my_rule/" + eol + b"*.local" + eol))
                 if eol == b"\r\n":
                     self.assertEqual(data.count(b"\n"), data.count(b"\r\n"))
                 else:

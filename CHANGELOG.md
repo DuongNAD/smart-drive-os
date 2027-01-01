@@ -9,6 +9,9 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Added
 
+- `gitignore audit` / `ssd_gitignore`: names the file and line where a private key, a token or a password is written inside a file git tracks or would add, such as `jwt.secret` in `application.properties`. The value is never shown. `tests/test_gitignore_safety.py`.
+- `gitignore apply`: the preview lists the files git would stop showing, by pattern (`newly_ignored`). `tests/test_gitignore_safety.py`.
+- `gitignore`: patterns for key stores, SSH keys, service accounts and other credential files, and for the caches of Vite, SvelteKit, Parcel, Expo, Vercel, Visual Studio and others. `tests/test_gitignore_safety.py`.
 - `move` / `ssd_move` (MCP): moves or renames one file or folder to a place you name. Coding agents, IDEs, shortcuts, git worktrees, virtualenvs, workspace files and the search index follow, and `undo` takes it back. `organize` and `stage` choose the place themselves, so agents used `mv` for a plain rename and everything that remembered the path broke. It previews by default, overwrites nothing, and refuses with the way out: the standard folders, `.git`, part of a lesson, what the system depends on, the folder the calling session works in. `tests/test_move.py`.
 - `index` / `update`: `--exclude` leaves a folder out of the search index and `--include` brings back one that a default leaves out (such as `Downloads`). Both take a name (`node_modules`), a pattern (`*-wt`) or a path from the drive root, and are kept in `.smart_drive/config.json` (`index_exclude`), so later runs, the commands that move folders and `ssd_update_index` follow them. `tests/test_index_excludes.py`.
 - `ssd_bloat` (MCP): coding agents can free disk space without `du` and `rm -rf`. It previews the build output and dependency folders that can be rebuilt, over 50 MB and in projects idle for 14 days, and says why it keeps the others. `apply: true` deletes only the items named in `paths`, so an item that appeared after the preview the user saw is never deleted. `tests/test_mcp_bloat.py`.
@@ -17,6 +20,7 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Changed
 
+- `gitignore audit` without a repository looks at four repositories at a time (304 on a real drive: 67 s instead of 96).
 - The 24 launchers (`SmartDrive`, `Quick_*`, `Smart_Organize`, `Setup_SSD`) are only in `launchers/`. The repository root held a second copy of each; a shortcut to one of those has to point at `launchers/` now. `tests/test_launchers_and_invariants_tier5.py`.
 - MCP: the server instructions open with when to use which tool (find a file, free a full disk, move a folder, check a `.gitignore`), within the 512 characters Codex leans on and the 2,048 older Claude Code versions keep. They opened with rules for an exFAT drive, so an agent that sees only tool names had no reason to look here. They no longer forbid `grep` inside one project, which the index of names cannot replace. `tests/test_mcp_agent_guidance.py`.
 - `ssd_search`: an empty result has a `hint`: the index holds names and not text, how old it is, and which folders are left out of it, so that "no match" is not taken for "does not exist". `tests/test_mcp_agent_guidance.py`.
@@ -25,6 +29,9 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Fixed
 
+- `gitignore apply`: source code in a folder named like build output (`src/main/java/shop/build/`, an `env/` package) is no longer hidden from git; the audit names what an older block hides. `tests/test_gitignore_safety.py`.
+- `gitignore apply`: the managed block goes first in the file. At the end it overruled the user's own exceptions, such as `!public.pem`. `tests/test_gitignore_safety.py`.
+- `gitignore`: templates without values (`.env.dist`, `.env.local.example`, `credentials.example.json`) are no longer ignored, and files below a folder with a non-English name are judged like any other. `tests/test_gitignore_safety.py`.
 - `undo`: the `.code-workspace` files and `ROADMAP_KANBAN.md` that `stage`, `projects --organize` or `move` had changed point back at the old place. They kept the new one, where nothing was left. `tests/test_move.py`.
 - `undo`: a change of case only (`App` to `app`) is taken back; on a drive that ignores case it was skipped as "already exists". `tests/test_move.py`.
 - `update <folder>` / `ssd_update_index`: a folder the index leaves out is no longer added by updating it alone, only for the next full run to drop it. It is taken out, with a note that names the rule. `tests/test_index_excludes.py`.

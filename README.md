@@ -308,7 +308,7 @@ python -m smart_drive init --profile ai-developer
 <details>
 <summary>Gitignore governance</summary>
 
-`smart-drive gitignore` audits and applies stack-aware `.gitignore` rules across Git repos on the drive (<5ms shallow detection for Python, Node.js, Jupyter, Java, Rust, .NET, LaTeX, AI Models, Learning). It maintains an idempotent block between `# >>> smart-drive managed (do not edit inside) >>>` and `# <<< smart-drive managed <<<`, preserving user rules and CRLF/LF line endings:
+`smart-drive gitignore` audits and applies stack-aware `.gitignore` rules across Git repos on the drive (<5ms shallow detection for Python, Node.js, Jupyter, Java, Rust, .NET, LaTeX, AI Models, Learning). It maintains an idempotent block between `# >>> smart-drive managed (do not edit inside) >>>` and `# <<< smart-drive managed <<<`, first in the file, so your own rules below it have the last word; they and the CRLF/LF line endings stay as they are:
 - **exFAT Cluster Slack Defense**: Ignores `**/.agents/*` (500+ scratch files waste >260 MB on 512 KB clusters; `.agents/skills/`, `.agents/workflows/`, `.agents/rules/` stay tracked), `.claude/settings.local.json`, `__pycache__/`, `.pytest_cache/`, `node_modules/`, `target/`/`dist/`/`bin/`/`obj/`.
 - **Constellation `personal-data` Protection**: Locks down `.vega/`, `**/progress.jsonl`, `aurora-progress-*.jsonl`, `orion-attempts.jsonl`, `**/polaris/.cache/`, `**/polaris/captures/`, `.polaris/`, and `.sirius/`, alerting if tracked in public or unconfigured remotes.
 
@@ -321,7 +321,9 @@ smart-drive gitignore apply D:\teamwork_projects\my_project --yes --untrack
 - **Ownership Classes**: `own` (matches `--owner`, `SMART_DRIVE_GIT_OWNER`, `smartdrive.owner`, or drive consensus), `third-party` (`open_source/`, `vendor/`, `third_party/`, or external owner—upstream `dist/`/`build/` respected), and `local` (no remote).
 - **Live GitHub Visibility (`gh`)**: Queries `public`, `private`, `internal`, or `missing` ("remote not found on GitHub") with per-run caching so private/deleted remotes never trigger false public-leak alarms.
 - **Intentional Build Outputs & Keep Lists**: Files in `package.json` (`bin`, `main`, `module`, `types`, `exports`), `.gitignore` negations (`!dist/bundle.mjs`), or `smartdrive.keep` / `--keep <pattern>` are never flagged or untracked. Direct intentional files in `dist/` emit `<dir>/*` plus `!<file>` lines (or omit the pattern if nested).
-- **High-Severity Secrets & Safe Untracking**: Tracked `.env`, `.env.*`, `*.pem`, `*.key`, and `credentials*.json` alert with **variable/key names only** (no secret values). `--untrack` runs `git rm -r --cached` (keeping disk files) and refuses when uncommitted staged changes exist.
+- **Source Stays Visible**: a `build/`, `out/`, `target/`, `bin/` or `env/` that holds source code and is not beside a project manifest (or is no virtualenv) gets a `!/path/` line. The preview lists every file git would stop showing, and the audit names source an older block hides.
+- **Passwords & Keys Inside Files**: the audit reads the files git tracks or would add and names the file and line of a private key, a known token form, or a setting such as `jwt.secret` with a real-looking value. It never prints the value, and never ignores or untracks such a file.
+- **High-Severity Secrets & Safe Untracking**: Tracked `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.jks`, `id_rsa`, `credentials*.json`, service account files and the like alert with **variable/key names only** (no secret values); templates (`.env.example`, `.env.dist`) do not. `--untrack` runs `git rm -r --cached` (keeping disk files) and refuses when uncommitted staged changes exist.
 
 </details>
 

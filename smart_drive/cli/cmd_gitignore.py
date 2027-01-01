@@ -18,6 +18,22 @@ from smart_drive.core.gitignore import (
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
 
+def _format_secrets_in_files(r: GitignoreAuditResult, indent: str) -> List[str]:
+    """Where a secret seems to be written inside a file that stays in git. Never the value."""
+    if r.secrets_in_files is None:
+        return [f"{indent}[!] Files not searched for passwords and keys: git grep failed or took too long."]
+    if not r.secrets_in_files:
+        return []
+    lines = [f"{indent}[!] Passwords or keys written inside files? {len(r.secrets_in_files)} place(s) to check:"]
+    lines += [f"{indent}    - {s['path']}:{s['line']} ({s['what']})" for s in r.secrets_in_files[:5]]
+    if len(r.secrets_in_files) > 5:
+        lines.append(f"{indent}    ... and {len(r.secrets_in_files) - 5} more (--json lists them)")
+    lines.append(
+        f"{indent}    Move a real one to an ignored file or an environment variable, and replace it if it was ever pushed."
+    )
+    return lines
+
+
 def _format_repo_details(r: GitignoreAuditResult, show_untrack_info: bool = False) -> List[str]:
     lines: List[str] = [f"\nRepository: {r.repo} [owner: {r.owner_class}, visibility: {r.visibility}]"]
     gi_status = "Present" if r.has_gitignore else "Missing"
@@ -69,6 +85,11 @@ def _format_repo_details(r: GitignoreAuditResult, show_untrack_info: bool = Fals
         else:
             lines.append("    [!] Advice: Rotate secrets if this repository is or ever was public.")
 
+    lines.extend(_format_secrets_in_files(r, "  "))
+    if r.hidden_source:
+        lines.append(f"  [!] Source code hidden from git by the managed block: {', '.join(r.hidden_source[:5])}")
+        lines.append("      `gitignore apply` makes it visible again.")
+
     if r.tracked_junk_count > 0:
         by_pat = ", ".join(f"{k}: {v}" for k, v in sorted(r.tracked_junk_by_pattern.items())[:5])
         lines.append(f"  Tracked Junk Files: {r.tracked_junk_count} files ({by_pat})")
@@ -109,8 +130,13 @@ def _format_repo_details(r: GitignoreAuditResult, show_untrack_info: bool = Fals
 
     if r.visibility == "missing":
         lines.append("  Status: Remote not found on GitHub (deleted, renamed or no access)")
-    elif not r.missing_patterns and not r.tracked_junk_count and not r.personal_data_at_risk and not r.tracked_secrets:
-        lines.append("  Status: [OK] Compliant")
+    elif (
+        not r.missing_patterns and not r.tracked_junk_count and not r.personal_data_at_risk and not r.tracked_secrets
+    ):
+        if r.secrets_in_files:
+            lines.append("  Status: [CHECK] The patterns are complete; look at the places above")
+        else:
+            lines.append("  Status: [OK] Compliant")
     elif files_to_untrack > 0:
         lines.append(f"  Status: [ACTION REQUIRED] Run: smart-drive gitignore apply \"{r.repo}\" --yes --untrack (would untrack {files_to_untrack} file(s))")
     else:
@@ -144,10 +170,12 @@ def format_audit_report(
     with_junk = sum(1 for r in results if r.tracked_junk_count > 0)
     with_personal = sum(1 for r in results if r.personal_data_at_risk)
     with_secrets = sum(1 for r in results if r.tracked_secrets)
+    to_check = sum(1 for r in results if r.secrets_in_files)
 
     lines.append(
         f"Summary: {compliant} compliant, {with_junk} with junk, {with_secrets} with secrets, "
         f"{with_personal} with personal data at risk, {remote_missing_count} remote missing"
+        + (f", {to_check} with possible passwords or keys inside files" if to_check else "")
     )
     lines.append(f"Categories: {own_count} own, {local_count} local, {tp_count} third-party")
 
@@ -226,6 +254,7 @@ def format_audit_report(
         lines.append(f"Own Repositories - Compliant ({len(own_compliant)} repos):")
         for r in own_compliant:
             lines.append(f"  - {r.repo} [compliant]")
+            lines.extend(_format_secrets_in_files(r, "    "))
 
     # Compact listing for local repos
     if local_repos:
@@ -244,6 +273,7 @@ def format_audit_report(
                     lines.append(f"    Run: smart-drive gitignore apply \"{r.repo}\" --yes --untrack")
                 elif r.tracked_junk_count > 0:
                     lines.append(f"    Tracked junk: {r.tracked_junk_count} file(s) would be untracked with --untrack")
+                lines.extend(_format_secrets_in_files(r, "    "))
 
     # Compact listing for third-party repos
     if third_party_repos:
@@ -297,6 +327,18 @@ def format_apply_report(res: GitignoreApplyResult) -> str:
 
     if res.intentional_files:
         lines.append(f"Intentional Build Outputs Preserved: {len(res.intentional_files)} file(s)")
+
+    if res.source_folders:
+        lines.append(f"Source folders named like build output, kept visible: {', '.join(res.source_folders)}")
+
+    if res.newly_ignored:
+        total = sum(entry["count"] for entry in res.newly_ignored.values())
+        lines.append(f"Files git {'would no longer show' if res.dry_run else 'no longer shows'} ({total}). Check that none is your work:")
+        for pattern, entry in list(res.newly_ignored.items())[:12]:
+            more = ", ..." if entry["count"] > len(entry["sample"]) else ""
+            lines.append(f"  - {pattern}: {entry['count']} ({', '.join(entry['sample'])}{more})")
+        if len(res.newly_ignored) > 12:
+            lines.append(f"  ... and {len(res.newly_ignored) - 12} more patterns (--json lists them)")
 
     if res.untracked_files:
         verb = "Would untrack" if res.dry_run else "Untracked"
