@@ -9,6 +9,7 @@ import sys
 
 from smart_drive.core.config import CLUSTER_SIZE_BYTES
 from smart_drive.core.fsinfo import cluster_size_text
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 from smart_drive.core.sentinel import SentinelEngine
 
@@ -124,9 +125,10 @@ def format_ansi_report(report: dict, color: bool = True) -> str:
     exfat_shield = report.get("exfat_shield") or {}
     if exfat_shield.get("is_large_cluster"):
         if exfat_shield.get("needs_attention"):
+            shield = drive_command("shield --apply", report.get("drive_root"))
             lines.append(
                 f"[{C_YELLOW}!{C_RESET}] exFAT Cache Shield: {exfat_shield.get('unprotected_count', 0)} unset, "
-                f"{exfat_shield.get('risk_on_exfat_count', 0)} on exFAT (run 'smart-drive shield --apply')"
+                f"{exfat_shield.get('risk_on_exfat_count', 0)} on exFAT (run '{shield}')"
             )
         else:
             lines.append(

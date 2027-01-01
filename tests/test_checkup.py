@@ -147,7 +147,7 @@ class TestCheckup(SmartDriveTestCase):
         self.assertEqual(len(steps), 3)
         priorities = [s["priority"] for s in steps]
         self.assertEqual(priorities, sorted(priorities, reverse=True))
-        self.assertEqual(steps[0]["command"], "smart-drive paths --broken --fix")
+        self.assertEqual(steps[0]["command"], f'smart-drive paths --broken --fix --root "{self.drive}"')
         self.assertIn("Sửa", steps[0]["title"])
 
         # Single checkup.json file persisted in .smart_drive/
@@ -274,7 +274,7 @@ class TestCheckup(SmartDriveTestCase):
         self.assertEqual(rep["broken_paths"]["fixable_on_drive_count"], 1)
         self.assertEqual(rep["penalties"]["broken_paths"], 5 + 1 * 3)
         step = next(s for s in rep["next_steps"] if s["category"] == "broken_paths")
-        self.assertEqual(step["command"], "smart-drive paths --broken --fix")
+        self.assertEqual(step["command"], f'smart-drive paths --broken --fix --root "{self.drive}"')
         self.assertIn("Repair 1 broken", step["title"])
 
 

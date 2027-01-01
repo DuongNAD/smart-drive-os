@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Dict, Optional
 from unittest.mock import patch
 
-from smart_drive.cli.quoting import quoted_path
+from smart_drive.core.quoting import quoted_path
 from smart_drive.core import exfat_shield
 from smart_drive.core.exfat_shield import (
     SHIELD_ENV_SPECS,

@@ -14,6 +14,7 @@ from smart_drive.cli.cmd_relink import print_relink
 from smart_drive.core.auto_zoner import _move
 from smart_drive.core.git_locks import watching_repositories
 from smart_drive.core.move_hint import inspect_refused_move
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.relink import after_moves, last_undoable_moves, record_moves, relink
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
@@ -135,6 +136,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
     executed_moves: List[Tuple[str, str]] = []
     errors: List[Dict[str, Any]] = []
     fsmonitor_stopped: List[str] = []
+    retry = drive_command("undo --apply", root)
     for src, dest in valid_pairs:
         if not os.path.lexists(src):
             conflicts.append({
@@ -157,7 +159,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
             fsmonitor_stopped.extend(_move(src, dest) or [])
             executed_moves.append((src, dest))
         except OSError as err:
-            refused = inspect_refused_move(err, src, "smart-drive undo --apply")
+            refused = inspect_refused_move(err, src, retry)
             errors.append({
                 "src": src,
                 "dest": dest,
@@ -207,10 +209,10 @@ def cmd_undo(args: argparse.Namespace) -> int:
         print(f"✓ Undo applied ({batch_tool} @ {batch_time}):")
     elif executed_moves:
         print(f"! Undo only partly applied ({batch_tool} @ {batch_time}): {len(errors)} item(s) could not be restored.")
-        print("  They stay undoable: fix the cause (for example close the app using them) and run `smart-drive undo --apply` again.")
+        print(f"  They stay undoable: fix the cause (for example close the app using them) and run `{retry}` again.")
     else:
         print(f"✗ Undo failed ({batch_tool} @ {batch_time}): nothing was restored.")
-        print("  Fix the cause (for example close the app using the items) and run `smart-drive undo --apply` again.")
+        print(f"  Fix the cause (for example close the app using the items) and run `{retry}` again.")
     print(f"  - Restored items: {len(executed_moves)}")
     for src, dest in executed_moves:
         print(f"    {src} -> {dest}")

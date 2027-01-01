@@ -534,7 +534,7 @@ class TestRefusedMovesAreExplained(SmartDriveTestCase):
     def test_undo_explains_a_refused_restore_and_leaves_other_errors_alone(self) -> None:
         drive = self.recorded_batch()
         self.assert_explained(
-            self.undo_error(drive, PermissionError(errno.EACCES, "Access is denied")), "smart-drive undo --apply"
+            self.undo_error(drive, PermissionError(errno.EACCES, "Access is denied")), f'smart-drive undo --apply --root "{drive}"'
         )
         self.assertEqual(self.undo_error(drive, OSError("disk on fire")), "disk on fire")
 
@@ -648,7 +648,8 @@ class TestRefusedMovesAreExplained(SmartDriveTestCase):
         with self.found_in_use([IMAGES]):
             entry = self.undo_report(drive, PermissionError(errno.EACCES, "Access is denied"))["errors"][0]
         self.assertEqual(entry["in_use"], [IMAGES])
-        self.assertTrue(entry["error"].endswith(f"(in use: {IMAGES}; {UNNAMED.replace('organize', 'smart-drive undo --apply')})"))
+        undo = f'smart-drive undo --apply --root "{drive}"'
+        self.assertTrue(entry["error"].endswith(f"(in use: {IMAGES}; {UNNAMED.replace('organize', undo)})"))
         self.assertEqual(self.undo_report(drive, OSError("disk on fire"))["errors"][0]["in_use"], [])
 
     def test_classify_carries_what_is_in_use_on_the_action(self) -> None:

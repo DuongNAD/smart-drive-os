@@ -9,6 +9,7 @@ import sys
 import time
 from typing import List, Optional, Sequence, Tuple
 
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.relink import (
     BACKUP_SUFFIX,
     Move,
@@ -97,8 +98,9 @@ def print_found(
     entries: List[MovedFolder],
     show_apply_footer: bool = True,
     skipped_unmounted: Optional[ dict[str, int] ] = None,
+    root: Optional[str] = None,
 ) -> None:
-    """Prints human-readable lines and footer for `smart-drive relink --find`."""
+    """Prints human-readable lines and footer for `smart-drive relink --find` on the drive at `root`."""
     if skipped_unmounted is None:
         skipped_unmounted = getattr(entries, "skipped_unmounted", None)
 
@@ -130,12 +132,13 @@ def print_found(
                 print(f"  ✗ {entry.old}: not found ({agents_str})")
 
         if has_sure and show_apply_footer:
-            print("Run `smart-drive relink --find --apply` to relink the ✓ folders.")
+            print(f"Run `{drive_command('relink --find --apply', root)}` to relink the ✓ folders.")
         if has_unsure and show_apply_footer:
             if has_sure:
                 print("Add `--ask` to also be asked about each ? folder with one candidate.")
             else:
-                print("Run `smart-drive relink --find --apply --ask` to be asked about each ? folder with one candidate.")
+                ask = drive_command("relink --find --apply --ask", root)
+                print(f"Run `{ask}` to be asked about each ? folder with one candidate.")
 
     if skipped_unmounted:
         total_skipped = sum(skipped_unmounted.values())
@@ -236,7 +239,7 @@ def cmd_relink(args: argparse.Namespace) -> int:
         asked = False
 
         if not as_json:
-            print_found(entries, show_apply_footer=not apply_mode)
+            print_found(entries, show_apply_footer=not apply_mode, root=root)
 
         if apply_mode:
             moves = [

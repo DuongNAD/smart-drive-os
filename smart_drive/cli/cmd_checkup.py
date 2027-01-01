@@ -29,6 +29,7 @@ from smart_drive.core.health import check_drive_health, inspect_dev_projects_hea
 from smart_drive.core.junk_detector import JunkDetector
 from smart_drive.core.offloader import get_scan_summary
 from smart_drive.core.purge_engine import list_quarantine_batches
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 from smart_drive.core.system_refs import RegistryReader, SystemRefIndex
 
@@ -548,6 +549,11 @@ def run_checkup(
             break
         candidate_steps.append(fb)
     next_steps = candidate_steps[:3]
+    for step in next_steps:
+        for key in ("command", "apply_command"):
+            # offload is about the caches of the computer and takes no --root
+            if key in step and not step[key].startswith("smart-drive offload"):
+                step[key] = drive_command(step[key][len("smart-drive "):], root_abs)
 
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if previous_score is not None:

@@ -8,7 +8,6 @@ import os
 import sys
 from typing import List, Optional
 
-from smart_drive.cli.quoting import quoted_path
 from smart_drive.core.gitignore import (
     GitignoreApplyResult,
     GitignoreAuditResult,
@@ -16,6 +15,7 @@ from smart_drive.core.gitignore import (
     audit_all,
     audit_repo,
 )
+from smart_drive.core.quoting import quoted_path
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
 

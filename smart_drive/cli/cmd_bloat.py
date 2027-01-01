@@ -8,9 +8,9 @@ import os
 import sys
 from typing import Any, Dict, List, Optional
 
-from smart_drive.cli.quoting import quoted_path
 from smart_drive.core.bloat_scanner import BLOAT_KINDS, BloatScanner, purge_bloat
 from smart_drive.core.fsinfo import cluster_size_text
+from smart_drive.core.quoting import quoted_path
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 from smart_drive.core.target_compress import DEFAULT_IDLE_DAYS, compress_targets, unsupported_reason
 from smart_drive.indexer.manager import sync_index_after_moves

@@ -10,6 +10,7 @@ import sys
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from smart_drive.cli.cmd_relink import print_relink
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.relink import (
     Move,
     MovedFolder,
@@ -197,7 +198,8 @@ def inspect_broken_paths(
                 continue
             seen_shortcuts.add(dedup_key)
             if info["kind"] in ("journal", "same-name") and info["suggested_target"]:
-                suggestion = f"Can be repointed to {info['suggested_target']} with `smart-drive paths --broken --fix`"
+                fix = drive_command("paths --broken --fix", root)
+                suggestion = f"Can be repointed to {info['suggested_target']} with `{fix}`"
             elif info["kind"] == "name-only":
                 missing, found = info["missing_folder"], info["suggested_folder"]
                 suggestion = (
@@ -305,7 +307,7 @@ def inspect_broken_paths(
     }
 
 
-def _print_broken_report(data: Dict[str, Any], show_fix_hint: bool = True) -> None:
+def _print_broken_report(data: Dict[str, Any], show_fix_hint: bool = True, root: Optional[str] = None) -> None:
     ide_list = data["ide_and_agents"]
     shortcuts = data["shortcuts"]
     path_entries = data["path_entries"]
@@ -366,7 +368,7 @@ def _print_broken_report(data: Dict[str, Any], show_fix_hint: bool = True) -> No
                     print(f"  ✗ [{pe['source']}] {pe['target']} (missing — {pe['suggestion']})")
 
         if data["fixable_count"] > 0 and show_fix_hint:
-            print("\nRun `smart-drive paths --broken --fix` to automatically repair the ✓ items.")
+            print(f"\nRun `{drive_command('paths --broken --fix', root)}` to automatically repair the ✓ items.")
 
     if skipped_unmounted:
         total_skipped = sum(skipped_unmounted.values())
@@ -393,7 +395,7 @@ def cmd_paths(args: argparse.Namespace) -> int:
     relink_report: Optional[RelinkReport] = None
 
     if not as_json:
-        _print_broken_report(report_data, show_fix_hint=not fix_mode)
+        _print_broken_report(report_data, show_fix_hint=not fix_mode, root=root)
 
     if fix_mode:
         sure_moves: List[Move] = [(pair[0], pair[1]) for pair in report_data["sure_moves"]]

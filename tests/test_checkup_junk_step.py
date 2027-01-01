@@ -79,9 +79,9 @@ class TestTheRecommendationIsHonest(CheckupCase):
 
     def test_it_asks_for_a_dry_run_first_and_names_the_apply_command_separately(self) -> None:
         step = self.junk_step(self.checkup(self.drive))
-        self.assertEqual(step["command"], "smart-drive clean --tier 2")
+        self.assertEqual(step["command"], f'smart-drive clean --tier 2 --root "{self.drive}"')
         self.assertNotIn("--apply", step["command"])
-        self.assertEqual(step["apply_command"], "smart-drive clean --tier 2 --apply")
+        self.assertEqual(step["apply_command"], f'smart-drive clean --tier 2 --apply --root "{self.drive}"')
 
     def test_it_says_that_apply_deletes_for_good_and_never_calls_it_safe(self) -> None:
         step = self.junk_step(self.checkup(self.drive))
@@ -94,7 +94,7 @@ class TestTheRecommendationIsHonest(CheckupCase):
     def test_the_vietnamese_text_says_the_same(self) -> None:
         step = self.junk_step(self.checkup(self.drive, lang="vi"))
         text = f"{step['title']} {step['description']}".lower()
-        self.assertEqual(step["command"], "smart-drive clean --tier 2")
+        self.assertEqual(step["command"], f'smart-drive clean --tier 2 --root "{self.drive}"')
         self.assertIn("xem trước", text)
         self.assertIn("vĩnh viễn", text)
         self.assertNotIn("an toàn", text)
@@ -107,9 +107,10 @@ class TestTheRecommendationIsHonest(CheckupCase):
                     code = cli_main(["checkup", "--root", str(self.drive), "--lang", "en"])
         self.assertEqual(code, 0)
         lines = [line.strip() for line in out.getvalue().splitlines()]
-        preview = lines.index("-> smart-drive clean --tier 2")
-        self.assertEqual(lines[preview + 1], "then, once the list looks right: smart-drive clean --tier 2 --apply")
-        self.assertNotIn("-> smart-drive clean --tier 2 --apply", lines)
+        preview = lines.index(f'-> smart-drive clean --tier 2 --root "{self.drive}"')
+        apply = f'smart-drive clean --tier 2 --apply --root "{self.drive}"'
+        self.assertEqual(lines[preview + 1], f"then, once the list looks right: {apply}")
+        self.assertNotIn(f"-> {apply}", lines)
 
 
 class TestTheCountIsWhatCleanListsAndTheScoreFollowsIt(CheckupCase):
@@ -146,7 +147,7 @@ class TestTheCountIsWhatCleanListsAndTheScoreFollowsIt(CheckupCase):
         listed = JunkDetector(str(drive), max_tier=JunkTier.TIER_2_DEV_CACHE, system_refs=SystemRefIndex([])).find_junk()
         self.assertEqual(report["junk"]["tier_1_2_count"], len(listed))
         self.assertEqual(report["junk"]["tier_1_2_count"], 3)
-        self.assertEqual(self.junk_step(report)["command"], "smart-drive clean --tier 2")
+        self.assertEqual(self.junk_step(report)["command"], f'smart-drive clean --tier 2 --root "{drive}"')
 
     def test_the_text_report_mentions_what_was_kept(self) -> None:
         drive = self.make_drive_of_installed_packages_only()

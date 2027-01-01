@@ -1071,7 +1071,7 @@ class TestRelink(SmartDriveTestCase):
         self.assertIn(f"? {drive / 'amb_app'}: several candidates:", find_proc.stdout)
         self.assertIn(f"✗ {drive / 'missing_app'}: not found (Claude Code)", find_proc.stdout)
         self.assertIn("✗ D:BadRelPath: not an absolute path (Claude Code)", find_proc.stdout)
-        self.assertIn("Run `smart-drive relink --find --apply` to relink the ✓ folders.", find_proc.stdout)
+        self.assertIn(f'Run `smart-drive relink --find --apply --root "{drive}"` to relink the ✓ folders.', find_proc.stdout)
 
         # CLI --find --json (without --apply)
         json_proc = run_smart_drive_cli(["relink", "--find", "--root", str(drive), "--json"], env=env)
@@ -2241,9 +2241,9 @@ class TestRelink(SmartDriveTestCase):
         name_only = {str(drive / "demo"): {}}
         ambiguous = {str(drive / "amb_app"): {}}
         claude_file = self.fake_home / ".claude.json"
-        sure_hint = "Run `smart-drive relink --find --apply` to relink the ✓ folders."
+        sure_hint = f'Run `smart-drive relink --find --apply --root "{drive}"` to relink the ✓ folders.'
         also_hint = "Add `--ask` to also be asked about each ? folder with one candidate."
-        ask_hint = "Run `smart-drive relink --find --apply --ask` to be asked about each ? folder with one candidate."
+        ask_hint = f'Run `smart-drive relink --find --apply --ask --root "{drive}"` to be asked about each ? folder with one candidate.'
 
         def footer(projects: dict[str, dict], *flags: str) -> list[str]:
             claude_file.write_text(json.dumps({"projects": projects}), encoding="utf-8")

@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `move`, `undo`, `checkup`, `relink --find`, `paths --broken`, `sentinel`, `ssd_move` (MCP) and `Smart_Organize`: the command they print names the drive it is for (`--root`). With two drives attached, a pasted `smart-drive undo --apply` ran on the drive of the current folder or of `SMART_DRIVE_ROOT`, and could take back a move on the other one. `tests/test_printed_commands.py`.
+
 ## [1.8.1] - 2027-01-01
 
 Upgrade before you copy a command that `bloat` prints: in 1.8.0 and earlier it could delete far more than the preview showed.

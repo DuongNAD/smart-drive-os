@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from smart_drive.core.auto_zoner import AutoZoner
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.relink import last_undoable_moves, relink
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
@@ -76,7 +77,7 @@ I18N_STRINGS: Dict[str, Dict[str, str]] = {
         "retrying": "Retrying relink and post-move verification...",
         "undoing": "Undoing batch via `smart-drive undo --apply`...",
         "undo_done": "Undo completed: restored {restored} item(s) to original locations.",
-        "undo_partial": "Undo only partly done: restored {restored} item(s), {failed} could not be moved back. Close the apps using them and run `smart-drive undo --apply` again.",
+        "undo_partial": "Undo only partly done: restored {restored} item(s), {failed} could not be moved back. Close the apps using them and run `{undo}` again.",
         "undo_not_this_run": "Nothing was undone: this run moved no folders, or the move journal does not match this run. Review the latest batch with `smart-drive undo`.",
         "retry_no_moves": "This run moved no folders, so there is nothing to retry.",
         "kept_done": "Changes kept. Safe organization complete!",
@@ -116,7 +117,7 @@ I18N_STRINGS: Dict[str, Dict[str, str]] = {
         "retrying": "Đang thử lại relink và kiểm tra sau khi dời...",
         "undoing": "Đang hoàn tác đợt dời qua `smart-drive undo --apply`...",
         "undo_done": "Đã hoàn tác: trả {restored} mục về vị trí ban đầu.",
-        "undo_partial": "Mới hoàn tác được một phần: trả {restored} mục, còn {failed} mục chưa trả về được. Hãy đóng các ứng dụng đang dùng chúng rồi chạy lại `smart-drive undo --apply`.",
+        "undo_partial": "Mới hoàn tác được một phần: trả {restored} mục, còn {failed} mục chưa trả về được. Hãy đóng các ứng dụng đang dùng chúng rồi chạy lại `{undo}`.",
         "undo_not_this_run": "Chưa hoàn tác gì: lần chạy này không dời thư mục nào, hoặc nhật ký dời không khớp với lần chạy này. Xem đợt gần nhất bằng `smart-drive undo`.",
         "retry_no_moves": "Lần chạy này không dời thư mục nào nên không có gì để thử lại.",
         "kept_done": "Đã giữ nguyên thay đổi. Hoàn tất dời an toàn!",
@@ -704,7 +705,8 @@ def run_smart_organize(
             restored = int(undo_rep.get("restored_count", 0) or 0)
             failed = int(undo_rep.get("failed_count", 0) or 0)
             if undo_rc or failed:
-                emit(t("undo_partial", resolved_lang, restored=restored, failed=max(failed, 1)))
+                undo = drive_command("undo --apply", root_abs)
+                emit(t("undo_partial", resolved_lang, restored=restored, failed=max(failed, 1), undo=undo))
                 log.add("END", f"undo_partial restored={restored} failed={failed}")
                 return 1
             emit(t("undo_done", resolved_lang, restored=restored))

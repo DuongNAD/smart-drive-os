@@ -1,9 +1,10 @@
-"""smart_drive.cli.quoting - Paths in the commands smart-drive prints for the user to copy."""
+"""smart_drive.core.quoting - The commands smart-drive prints for the user to copy, and the paths in them."""
 
 from __future__ import annotations
 
 import os
 import shlex
+from typing import Optional
 
 
 def quoted_path(path: str) -> str:
@@ -18,4 +19,13 @@ def quoted_path(path: str) -> str:
     return path if path.endswith("\\") and " " not in path else f'"{path}"'
 
 
-__all__ = ["quoted_path"]
+def drive_command(arguments: str, root: Optional[str]) -> str:
+    """`smart-drive <arguments>` for the drive at `root`, for the user or an agent to copy.
+
+    Without --root a command runs on the drive of the current folder or of SMART_DRIVE_ROOT. With two drives attached
+    that can be the other one, where `undo --apply` takes back a move nobody asked about.
+    """
+    return f"smart-drive {arguments}" + (f" --root {quoted_path(root)}" if root else "")
+
+
+__all__ = ["drive_command", "quoted_path"]

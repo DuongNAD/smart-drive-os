@@ -17,7 +17,7 @@ from smart_drive.core.exfat_shield import (
     revert_exfat_shield,
 )
 from smart_drive.core.fsinfo import detect_filesystem
-from smart_drive.cli.quoting import quoted_path
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
 
@@ -144,7 +144,7 @@ def cmd_shield(args: argparse.Namespace) -> int:
         print(f"  - {note}")
 
     if audit["needs_attention"]:
-        print(f"\n[DRY RUN] Run 'smart-drive shield --root {quoted_path(root)} --apply' to configure persistent NTFS cache redirection.")
+        print(f"\n[DRY RUN] Run '{drive_command('shield --apply', root)}' to configure persistent NTFS cache redirection.")
     else:
         print("\n✓ Shield status: no unprotected cache variables on large-cluster exFAT.")
     return 0

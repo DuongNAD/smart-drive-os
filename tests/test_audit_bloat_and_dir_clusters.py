@@ -83,8 +83,8 @@ class TestAuditBloatAndDirClusters(unittest.TestCase):
         exfat_512k = FilesystemInfo(str(self.root), "exfat", 524_288, str(self.root), "mock")
 
         for lang, expected_shield, expected_bloat in (
-            ("vi", "smart-drive shield", "smart-drive bloat"),
-            ("en", "smart-drive shield", "smart-drive bloat"),
+            ("vi", f'smart-drive shield --root "{self.root}"', f'smart-drive bloat --root "{self.root}"'),
+            ("en", f'smart-drive shield --root "{self.root}"', f'smart-drive bloat --root "{self.root}"'),
         ):
             with self.subTest(lang=lang):
                 with patch("smart_drive.cli.cmd_checkup.detect_filesystem", return_value=exfat_512k), \

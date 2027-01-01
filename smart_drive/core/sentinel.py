@@ -28,6 +28,7 @@ from smart_drive.core.exfat_shield import audit_exfat_shield
 from smart_drive.core.fsinfo import detect_filesystem, slack_model_note
 from smart_drive.core.git_locks import NO_FSMONITOR
 from smart_drive.core.learning_units import get_learning_summary
+from smart_drive.core.quoting import drive_command
 
 
 def get_default_db_path(root: str) -> str:
@@ -536,7 +537,7 @@ class SentinelEngine:
             warnings.append(
                 f"ADVISORY: {shield_s['unprotected_count']} build-cache env var(s) unset and "
                 f"{shield_s['risk_on_exfat_count']} pointing to large-cluster exFAT; "
-                f"run 'smart-drive shield --apply' to route caches to {shield_audit['recommended_cache_base']['path']}."
+                f"run '{drive_command('shield --apply', target_root)}' to route caches to {shield_audit['recommended_cache_base']['path']}."
             )
 
         learning_info = get_learning_summary(target_root, db_path=db_info.get("path"))

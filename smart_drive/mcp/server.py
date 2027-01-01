@@ -45,6 +45,7 @@ from smart_drive.core.fsinfo import FilesystemInfo, detect_filesystem, slack_clu
 from smart_drive.core.junk_detector import JunkDetector, junk_type
 from smart_drive.core.mover import move_item
 from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.relink import after_moves, relink
 from smart_drive.indexer.db import DatabaseManager
 from smart_drive.indexer.excludes import FolderExcludes, load_rules
@@ -1958,7 +1959,8 @@ class SmartDriveMCPServer:
                 "closed: an open program may write the old path back."
             )
         else:
-            result["next_step"] = "Use the new path from now on. `smart-drive undo --apply` takes the move back."
+            undo = drive_command("undo --apply", self._ensure_root())
+            result["next_step"] = f"Use the new path from now on. `{undo}` takes the move back."
         return result
 
     def handle_ssd_bloat(self, args: Dict[str, Any]) -> Dict[str, Any]:

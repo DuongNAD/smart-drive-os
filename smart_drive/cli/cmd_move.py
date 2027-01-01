@@ -13,6 +13,7 @@ from typing import Tuple
 
 from smart_drive.cli.cmd_relink import print_relink
 from smart_drive.core.mover import MoveRefused, move_item
+from smart_drive.core.quoting import drive_command
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 
 
@@ -52,5 +53,6 @@ def cmd_move(args: argparse.Namespace) -> int:
         print(f"  ✓ Search index: +{inc['added']} ~{inc['modified']} -{inc['deleted']}")
     for warning in outcome.warnings:
         sys.stderr.write(f"Warning: {warning}\n")
-    print("Nothing was moved yet: add --apply." if outcome.dry_run else "Take it back with: smart-drive undo --apply")
+    undo = drive_command("undo --apply", root)
+    print("Nothing was moved yet: add --apply." if outcome.dry_run else f"Take it back with: {undo}")
     return 0
