@@ -54,6 +54,8 @@ _CACHE_ENV_VARS = {
     "OLLAMA_MODELS",
     "PIP_CACHE_DIR",
     "npm_config_cache",
+    "npm_config_store_dir",
+    "pnpm_config_store_dir",
     "NPM_CONFIG_CACHE",
     "TORCH_HOME",
     "CONDA_PKGS_DIRS",

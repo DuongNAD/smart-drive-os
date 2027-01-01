@@ -244,6 +244,15 @@ class TestExfatShield(unittest.TestCase):
         self.assertIn("leaves it as you set it", done["warnings"][0])
         self.assertFalse(self._audit(store.get_all())["needs_attention"], "nothing is left that --apply could do")
 
+    def test_the_pnpm_store_is_set_by_the_names_pnpm_reads(self) -> None:
+        """pnpm 9 and 10 read the first, pnpm 11 the second, none reads PNPM_STORE_DIR (asked with `pnpm store path`)."""
+        store = FakeEnvStore()
+        self._apply(store, dry_run=False)
+        folder = str(self.e_cache / "pnpm-store")
+        self.assertEqual(store.vars["npm_config_store_dir"], folder)
+        self.assertEqual(store.vars["pnpm_config_store_dir"], folder)
+        self.assertNotIn("PNPM_STORE_DIR", store.vars)
+
     def test_a_drive_root_in_a_printed_command_keeps_the_options_behind_it(self) -> None:
         """Windows reads `--root "S:\\" --apply` as one argument: the backslash escapes the quote."""
         self.assertEqual(quoted_path("S:\\"), "S:\\")

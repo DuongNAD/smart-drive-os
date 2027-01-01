@@ -31,6 +31,7 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 ### Fixed
 
 - `move` / `undo` / `projects --organize` on Windows with exFAT: changing only the case of a name (`App` to `app`) reported success and changed nothing. `tests/test_move.py`.
+- `shield`: pnpm keeps its store off the exFAT drive. The shield set `PNPM_STORE_DIR`, which pnpm does not read; it now sets `npm_config_store_dir` (pnpm up to 10) and `pnpm_config_store_dir` (pnpm 11). Run `shield --apply` once more. `tests/test_exfat_shield.py`.
 - `shield` and `gitignore audit`: the command they print for a drive root on Windows works when pasted. In `--root "D:\" --apply` the backslash hid the closing quote, and `--apply` became part of the path. `tests/test_exfat_shield.py`.
 - `update --exclude /media`: a folder at the drive root can be named like one at the root of the system. `tests/test_index_excludes.py`.
 - `shield`: Rust projects no longer share one build folder. `--apply` set `CARGO_TARGET_DIR`, where two checkouts of the same crate write the same files: cargo took the build of one for the other and reported success for code it never compiled. It now sets `CARGO_BUILD_BUILD_DIR` with a folder per project (cargo 1.91 or later; an older one is named), and `--apply` takes back the shared folder an earlier version set. One you set yourself stays, with a warning. `tests/test_exfat_shield.py`.

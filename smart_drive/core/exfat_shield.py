@@ -96,11 +96,19 @@ SHIELD_ENV_SPECS: Tuple[ShieldEnvSpec, ...] = (
         label="npm global _cacache",
         description="Redirects npm content-addressable cache micro-files off exFAT.",
     ),
+    # Without one of these pnpm keeps its store at the root of the drive the project is on. It does not read
+    # PNPM_STORE_DIR, which the shield set up to 1.7.0; that one does nothing, and --revert takes it back.
     ShieldEnvSpec(
-        var="PNPM_STORE_DIR",
+        var="npm_config_store_dir",
         subdir="pnpm-store",
-        label="pnpm global store",
-        description="Keeps pnpm shared package store on NTFS.",
+        label="pnpm global store (pnpm up to 10)",
+        description="Keeps the package store of pnpm 10 and earlier on NTFS.",
+    ),
+    ShieldEnvSpec(
+        var="pnpm_config_store_dir",
+        subdir="pnpm-store",
+        label="pnpm global store (pnpm 11 and later)",
+        description="Keeps the package store of pnpm 11 and later on NTFS.",
     ),
 )
 
@@ -640,7 +648,7 @@ def audit_exfat_shield(
         "needs_attention": needs_attention,
         "notes": [
             "Environment variables protect Rust builds (one build folder per project and worktree), Ruff, Mypy, uv, pip, npm global cache, and pnpm store globally.",
-            "Per-project node_modules/ folders cannot be relocated by an env var alone; prefer 'pnpm' (links from PNPM_STORE_DIR) or run 'smart-drive bloat --kind node-modules' periodically.",
+            "Per-project node_modules/ folders cannot be relocated by an env var alone; prefer 'pnpm' (one shared store) or run 'smart-drive bloat --kind node-modules' periodically.",
         ],
     }
 
