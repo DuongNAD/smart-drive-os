@@ -8,6 +8,7 @@ import os
 import sys
 from typing import List, Optional
 
+from smart_drive.cli.quoting import quoted_path
 from smart_drive.core.gitignore import (
     GitignoreApplyResult,
     GitignoreAuditResult,
@@ -138,9 +139,9 @@ def _format_repo_details(r: GitignoreAuditResult, show_untrack_info: bool = Fals
         else:
             lines.append("  Status: [OK] Compliant")
     elif files_to_untrack > 0:
-        lines.append(f"  Status: [ACTION REQUIRED] Run: smart-drive gitignore apply \"{r.repo}\" --yes --untrack (would untrack {files_to_untrack} file(s))")
+        lines.append(f"  Status: [ACTION REQUIRED] Run: smart-drive gitignore apply {quoted_path(r.repo)} --yes --untrack (would untrack {files_to_untrack} file(s))")
     else:
-        lines.append(f"  Status: [ACTION REQUIRED] Run: smart-drive gitignore apply \"{r.repo}\" --yes")
+        lines.append(f"  Status: [ACTION REQUIRED] Run: smart-drive gitignore apply {quoted_path(r.repo)} --yes")
 
     return lines
 
@@ -270,7 +271,7 @@ def format_audit_report(
                 if r.tracked_secrets:
                     sec_list = ", ".join(s["path"] for s in r.tracked_secrets)
                     lines.append(f"    [!] HIGH SEVERITY: Tracked secrets: {sec_list}")
-                    lines.append(f"    Run: smart-drive gitignore apply \"{r.repo}\" --yes --untrack")
+                    lines.append(f"    Run: smart-drive gitignore apply {quoted_path(r.repo)} --yes --untrack")
                 elif r.tracked_junk_count > 0:
                     lines.append(f"    Tracked junk: {r.tracked_junk_count} file(s) would be untracked with --untrack")
                 lines.extend(_format_secrets_in_files(r, "    "))
@@ -294,7 +295,7 @@ def format_audit_report(
                 if r.tracked_secrets:
                     sec_list = ", ".join(s["path"] for s in r.tracked_secrets)
                     lines.append(f"    [!] HIGH SEVERITY: Tracked secrets: {sec_list}")
-                    lines.append(f"    Run: smart-drive gitignore apply \"{r.repo}\" --yes --untrack")
+                    lines.append(f"    Run: smart-drive gitignore apply {quoted_path(r.repo)} --yes --untrack")
 
     lines.append("\n" + "=" * 70)
     lines.append("Note: untrack removes files from the git index only. Working files are never deleted.")

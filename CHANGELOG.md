@@ -31,6 +31,8 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 ### Fixed
 
 - `move` / `undo` / `projects --organize` on Windows with exFAT: changing only the case of a name (`App` to `app`) reported success and changed nothing. `tests/test_move.py`.
+- `shield` and `gitignore audit`: the command they print for a drive root on Windows works when pasted. In `--root "D:\" --apply` the backslash hid the closing quote, and `--apply` became part of the path. `tests/test_exfat_shield.py`.
+- `update --exclude /media`: a folder at the drive root can be named like one at the root of the system. `tests/test_index_excludes.py`.
 - `shield`: Rust projects no longer share one build folder. `--apply` set `CARGO_TARGET_DIR`, where two checkouts of the same crate write the same files: cargo took the build of one for the other and reported success for code it never compiled. It now sets `CARGO_BUILD_BUILD_DIR` with a folder per project (cargo 1.91 or later; an older one is named), and `--apply` takes back the shared folder an earlier version set. One you set yourself stays, with a warning. `tests/test_exfat_shield.py`.
 - `shield --apply` on macOS and Linux: a second run emptied the script that sets the variables, when the terminal had loaded it. `tests/test_exfat_shield.py`.
 - `gitignore apply`: source code in a folder named like build output (`src/main/java/shop/build/`, an `env/` package) is no longer hidden from git; the audit names what an older block hides. `tests/test_gitignore_safety.py`.

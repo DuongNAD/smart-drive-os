@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, Optional
 from unittest.mock import patch
 
+from smart_drive.cli.quoting import quoted_path
 from smart_drive.core import exfat_shield
 from smart_drive.core.exfat_shield import (
     SHIELD_ENV_SPECS,
@@ -242,6 +243,12 @@ class TestExfatShield(unittest.TestCase):
         self.assertEqual(done["removed_vars"], [])
         self.assertIn("leaves it as you set it", done["warnings"][0])
         self.assertFalse(self._audit(store.get_all())["needs_attention"], "nothing is left that --apply could do")
+
+    def test_a_drive_root_in_a_printed_command_keeps_the_options_behind_it(self) -> None:
+        """Windows reads `--root "S:\\" --apply` as one argument: the backslash escapes the quote."""
+        self.assertEqual(quoted_path("S:\\"), "S:\\")
+        self.assertEqual(quoted_path("D:\\my app"), '"D:\\my app"')
+        self.assertEqual(quoted_path("/Volumes/My Disk"), '"/Volumes/My Disk"')
 
     def test_an_old_cargo_is_named(self) -> None:
         for version, warned in (((1, 90), True), ((1, 91), False), (None, False)):
