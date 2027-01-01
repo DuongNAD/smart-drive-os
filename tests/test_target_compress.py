@@ -290,6 +290,10 @@ class TestCompressForReal(_RustDrive):
         (crate / "Cargo.toml").write_text('[package]\nname = "real"\nversion = "0.1.0"\nedition = "2021"\n', encoding="utf-8")
         (crate / "src" / "main.rs").write_text('fn main() { println!("hello"); }\n', encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CARGO_TARGET", "CARGO_BUILD", "RUSTFLAGS"))}
+        # The tests have a home folder of their own; rustup keeps the compiler in the real one, beside its cargo
+        home = Path(str(shutil.which("cargo"))).parents[2]
+        if "RUSTUP_HOME" not in env and (home / ".rustup").is_dir():
+            env.update(RUSTUP_HOME=str(home / ".rustup"), CARGO_HOME=str(home / ".cargo"))
 
         def cargo(*args: str) -> Any:
             return subprocess.run(
