@@ -258,7 +258,12 @@ class TestHealthOnPaths(_Root):
         self.assertEqual(report.filesystem, self.info.display_name)
         self.assertGreater(report.total_bytes, 0)
         self.assertGreater(report.cluster_size_bytes, 0)
-        self.assertIsNone(report.trim_enabled)
+        if sys.platform == "darwin":  # the answer depends on the disk of this Mac; its message has to say the same
+            said = {True: "TRIM enabled", False: "TRIM disabled", None: "macOS does not report TRIM"}
+            self.assertIn(said[report.trim_enabled], report.trim_status_message)
+        else:
+            self.assertIsNone(report.trim_enabled)
+            self.assertEqual(report.trim_status_message, "TRIM is not queried on this OS")
         self.assertFalse(any("drive letter" in w for w in report.warnings), report.warnings)
 
     def test_cli_health_json_works_for_a_path(self) -> None:
