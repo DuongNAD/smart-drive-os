@@ -155,6 +155,8 @@ MCP_PREVIEWS: List[McpPreview] = [
     ("ssd_gitignore", {"action": "apply", "repo": "tools_repo"}),  # without apply=true it only simulates
     ("ssd_auto_organize", {"apply": False}),
     ("ssd_auto_organize", {"apply": False, "clean": True}),
+    ("ssd_bloat", {"min_mb": 0, "older_than_days": 0}),
+    ("ssd_bloat", {"paths": ["web/node_modules"]}),  # naming items without apply=true is still a preview
 ]
 
 

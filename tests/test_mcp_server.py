@@ -35,8 +35,8 @@ from tests.helpers import SmartDriveTestCase
 class TestMCPToolsCatalog(SmartDriveTestCase):
     """Tier 1: MCP Tool declarations and schemas."""
 
-    def test_eight_standard_tools_cataloged(self) -> None:
-        """TOOLS must contain all 8 specified MCP tools with input schemas."""
+    def test_standard_tools_cataloged(self) -> None:
+        """TOOLS must contain every specified MCP tool with its input schema."""
         tool_names = {t["name"] for t in TOOLS}
         expected_tools = {
             "ssd_search",
@@ -48,6 +48,7 @@ class TestMCPToolsCatalog(SmartDriveTestCase):
             "ssd_status",
             "ssd_auto_organize",
             "ssd_gitignore",
+            "ssd_bloat",
         }
         self.assertEqual(tool_names, expected_tools)
 
@@ -229,7 +230,7 @@ class TestMCPProtocolJSONRPC(SmartDriveTestCase):
 
         self.assertEqual(resp["id"], 3)
         self.assertIn("tools", resp["result"])
-        self.assertEqual(len(resp["result"]["tools"]), 9)
+        self.assertEqual(len(resp["result"]["tools"]), len(TOOLS))
 
     def test_protocol_tools_call_success(self) -> None:
         """tools/call executes tool and formats result as JSON-RPC content array."""

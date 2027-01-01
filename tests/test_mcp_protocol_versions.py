@@ -961,7 +961,7 @@ class TestReadmesNameTheRevisions(unittest.TestCase):
             with self.subTest(readme=readme):
                 section = mcp_section(readme, heading)
                 self.assertTrue(section.startswith(heading))
-                self.assertIn("ssd_gitignore", section)  # the list of the nine tools is in it
+                self.assertIn("ssd_gitignore", section)  # the list of the tools is in it
                 self.assertNotIn("\n## ", section)  # and the next section is not
 
     def test_every_supported_revision_is_in_the_mcp_section_of_each_readme(self) -> None:

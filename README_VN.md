@@ -137,7 +137,7 @@ Windows không cho đổi tên thư mục khi có tiến trình đang giữ hand
 
 ## Dùng Với Coding Agent (MCP)
 
-SmartDrive-OS cung cấp máy chủ MCP chuẩn JSON-RPC 2.0 qua `stdio` với **9 công cụ**:
+SmartDrive-OS cung cấp máy chủ MCP chuẩn JSON-RPC 2.0 qua `stdio` với **10 công cụ**:
 
 1. `ssd_search`: Tìm kiếm FTS5 tức thì trả về token rút gọn (<2.000 tokens/truy vấn). *(chỉ đọc)*
 2. `ssd_audit`: Thống kê dung lượng và phân tích lãng phí cluster slack theo cluster thật của ổ, có chế độ nén gọn. *(chỉ đọc)*
@@ -148,6 +148,7 @@ SmartDrive-OS cung cấp máy chủ MCP chuẩn JSON-RPC 2.0 qua `stdio` với *
 7. `ssd_status`: Kiểm tra trạng thái gắn kết SSD, khiên bảo vệ và phân vùng. *(chỉ đọc)*
 8. `ssd_auto_organize`: Tự phân luồng và gom file giảm lãng phí slack kết hợp `AcademicClassifier`. *(sắp xếp/xóa rác)*
 9. `ssd_gitignore`: Kiểm toán và áp dụng khối `.gitignore` theo stack, bảo vệ dữ liệu cá nhân, kiểm toán secret và untrack an toàn. *(idempotent)*
+10. `ssd_bloat`: Tìm thư mục build và thư viện có thể tạo lại (`target`, `node_modules`, `.venv`...), kèm dung lượng thật và số ngày dự án không dùng; chỉ xóa những mục được nêu tên. *(xóa dữ liệu)*
 
 Máy chủ hỗ trợ MCP 2026-07-28, trong đó mỗi request ghi phiên bản của nó trong `_meta` và `server/discover` liệt kê các phiên bản được phục vụ, cùng các phiên bản cũ mở đầu bằng `initialize`: 2025-11-25, 2025-06-18, 2025-03-26 và 2024-11-05. `initialize` trả lời đúng phiên bản client xin, hoặc 2025-11-25 khi không biết phiên bản đó. Tiêu đề công cụ và `structuredContent` chỉ có ở các phiên bản định nghĩa chúng, batch JSON-RPC chỉ được trả lời ở 2024-11-05 và 2025-03-26, hai phiên bản có batch, còn client 2024-11-05 nhận đúng những câu trả lời như trước.
 
@@ -158,6 +159,7 @@ Máy chủ hỗ trợ MCP 2026-07-28, trong đó mỗi request ghi phiên bản 
 - `ssd_clean`: `sub_dir` được xét như lúc quét cả ổ, kể cả các thư mục bên trên: nằm trong ứng dụng đã cài thì không quét gì và `scan_skipped` nêu thư mục cùng lý do; kết quả còn liệt kê mục đã giữ lại (`kept`) và các thư mục `protected_by_system`. `nominal_bytes_reclaimed` là dung lượng thực của rác, `slack_bytes_reclaimed` là dung lượng rác chiếm trên ổ, tính theo cluster thật của ổ (`cluster_size`; `cluster_size_source` là `detected`, hoặc `assumed` khi không đọc được và dùng cluster exFAT 512 KB).
 - `ssd_find_duplicates`: `min_size` loại tệp nhỏ trước khi băm, slack tính theo cluster thật của ổ (`cluster_size`; `cluster_size_source` là `detected`, hoặc `assumed` khi không đọc được); `sub_dir` nằm trong ứng dụng đã cài hoặc thư mục phụ thuộc thì không được quét (`scan_skipped`).
 - `ssd_check_safety`: gốc lưu trữ được báo là thư mục được bảo vệ (`is_storage_root`); đường dẫn tương đối theo ổ như `E:x` (Windows tính từ thư mục hiện tại của ổ) bị từ chối.
+- `ssd_bloat`: mặc định chỉ xem trước, gồm các mục lớn hơn `min_mb` (50) trong dự án không đụng tới từ `older_than_days` ngày (14); `kept` nêu lý do giữ lại từng mục khác (`recent`, `shared`, `active_process`, `mcp_server`, `git_tracked`...). `apply: true` cần có `paths`, là những mục người dùng đã đồng ý, và không xóa gì khác.
 
 </details>
 

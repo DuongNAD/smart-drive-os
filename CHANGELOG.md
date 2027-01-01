@@ -9,6 +9,8 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Added
 
+- `ssd_bloat` (MCP): coding agents can free disk space without `du` and `rm -rf`. It previews the build output and dependency folders that can be rebuilt, over 50 MB and in projects idle for 14 days, and says why it keeps the others. `apply: true` deletes only the items named in `paths`, so an item that appeared after the preview the user saw is never deleted. `tests/test_mcp_bloat.py`.
+- `bloat --clean --apply`: the deleted folders leave the search index too.
 - `bloat`: each item says how long its project has been idle (`idle_days`, `last_activity`): the newest file of the tree, the files beside it, or the last commit or checkout, whichever is later. `--older-than DAYS` keeps the projects worked on since (`recent`), and `bloat <folder>` looks only below one folder, with the protections of the drive above it. `tests/test_bloat_scanner.py`.
 
 ### Changed

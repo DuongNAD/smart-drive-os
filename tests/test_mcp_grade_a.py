@@ -75,13 +75,13 @@ class TestASTHandlerIsolation(unittest.TestCase):
     """Verifies 100% static AST-resolvable handler mapping and tool dispatching."""
 
     def test_tool_handlers_class_attribute_exists_and_matches_tools(self) -> None:
-        """SmartDriveMCPServer.TOOL_HANDLERS must be a class-level dictionary matching all 8 TOOLS."""
+        """SmartDriveMCPServer.TOOL_HANDLERS must be a class-level dictionary matching all TOOLS."""
         self.assertTrue(hasattr(SmartDriveMCPServer, "TOOL_HANDLERS"))
         handlers = SmartDriveMCPServer.TOOL_HANDLERS
         self.assertIsInstance(handlers, dict)
 
         declared_tool_names = {tool["name"] for tool in TOOLS}
-        self.assertEqual(len(declared_tool_names), 9)
+        self.assertEqual(len(declared_tool_names), len(TOOLS))
         self.assertEqual(set(handlers.keys()), declared_tool_names)
 
         # Each handler must map to handle_ssd_<suffix> and be an existing callable method
@@ -136,7 +136,7 @@ class TestASTHandlerIsolation(unittest.TestCase):
             declared_tool_names,
             f"Static AST comparison mismatch. Missing: {declared_tool_names - statically_compared_tools}",
         )
-        self.assertEqual(len(statically_compared_tools), 9)
+        self.assertEqual(len(statically_compared_tools), len(TOOLS))
 
     def test_ast_dispatch_tool_handler_method_calls(self) -> None:
         """Inspects dispatch_tool AST to verify each branch invokes self.handle_<tool>(args)."""
@@ -429,7 +429,7 @@ class TestAuthenticationAndAccessControl(SmartDriveTestCase):
         self.assertIsNotNone(resp_list)
         self.assertIn("result", resp_list)
         self.assertIn("tools", resp_list["result"])
-        self.assertEqual(len(resp_list["result"]["tools"]), 9)
+        self.assertEqual(len(resp_list["result"]["tools"]), len(TOOLS))
 
         # tools/call succeeds immediately
         resp_call = server.handle_request({

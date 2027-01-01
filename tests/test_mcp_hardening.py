@@ -487,9 +487,8 @@ class TestMCPInputSanitizationAndBoundaries(SmartDriveTestCase):
 class TestMCPToolHintAnnotations(SmartDriveTestCase):
     """Verifies that all 8 MCP tools declare explicit boolean hints adhering to protocol specs."""
 
-    def test_all_eight_tools_declare_hint_annotations(self) -> None:
+    def test_all_tools_declare_hint_annotations(self) -> None:
         """All tools must declare readOnlyHint, destructiveHint, idempotentHint, and openWorldHint."""
-        self.assertEqual(len(TOOLS), 9)
         required_hints = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]
 
         for tool in TOOLS:

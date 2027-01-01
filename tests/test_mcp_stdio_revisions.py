@@ -231,7 +231,7 @@ class TestSessionPerRevision(_StdioCase):
         self.assertEqual("title" in initialized["serverInfo"], sees["title"])
 
         tools = replies[2]["result"]["tools"]
-        self.assertEqual(len(tools), 9)
+        self.assertEqual(len(tools), len(TOOLS))
         self.assertEqual({tool["name"] for tool in tools}, {tool["name"] for tool in TOOLS})
         for tool in tools:
             self.assertEqual("title" in tool, sees["title"], tool["name"])
@@ -291,7 +291,7 @@ class TestModernSession(_StdioCase):
         self.assertTrue(discovered["instructions"])
 
         tools = replies[2]["result"]["tools"]
-        self.assertEqual(len(tools), 9)
+        self.assertEqual(len(tools), len(TOOLS))
         for tool in tools:
             self.assertIn("title", tool, tool["name"])
             self.assertIn("title", tool["annotations"], tool["name"])

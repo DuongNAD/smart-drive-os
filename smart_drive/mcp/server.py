@@ -1,6 +1,6 @@
 """smart_drive.mcp.server - Zero-Dependency JSON-RPC 2.0 stdio MCP Server.
 
-Provides autonomous AI coding agents with 8 high-performance tools:
+The tools autonomous AI coding agents get:
 1. ssd_search: Instant sub-10ms multi-criteria search over 500,000+ files.
 2. ssd_audit: Storage allocation breakdown and cluster slack metrics at the drive's real cluster size.
 3. ssd_clean: Safe junk cleaner (Tier 1 safe by default, dry-run or apply mode), sized at the drive's real cluster size.
@@ -9,6 +9,8 @@ Provides autonomous AI coding agents with 8 high-performance tools:
 6. ssd_check_safety: exFAT compatibility guard (illegal chars, symlinks, whitelist).
 7. ssd_status: Root discovery, anti-indexing shield status, SQLite search database integrity, exFAT safety, and Git multi-repository status.
 8. ssd_auto_organize: Autonomous drive auto-zoning, cleaning & rebalancing.
+9. ssd_gitignore: .gitignore governance per repository stack.
+10. ssd_bloat: Build output and dependency folders that can be rebuilt: what they take, what is in use, and deleting them.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from smart_drive.core.auditor import StorageAuditor, format_bytes
 from smart_drive.core.auto_zoner import AutoZoner
+from smart_drive.core.bloat_scanner import BLOAT_KINDS, BloatScanner, purge_bloat
 from smart_drive.core.config import (
     SCAN_SKIPPED_PROTECTED_BY_SYSTEM,
     JunkTier,
@@ -624,6 +627,68 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["action"],
         },
     },
+    {
+        "name": "ssd_bloat",
+        "description": (
+            "Free disk space when the drive is full: finds build output and dependency folders that can be rebuilt "
+            "(Rust/Cargo target, node_modules, Python .venv, Composer vendor, .next and other web caches, Rust docs), "
+            "with the space each really takes, how many days its project has been idle and the command that rebuilds "
+            "it. Use this instead of `du`, `find` or `rm -rf`. It keeps what is in use: projects worked on in the last "
+            "`older_than_days` days, running programs, MCP servers, files git tracks, and folders another worktree "
+            "links to. The default is a preview. To delete, show the user the preview, then call again with "
+            "apply=true and `paths` set to the items they agreed to; deletion is permanent. Pass `directory` when you "
+            "can: a whole large drive takes about a minute."
+        ),
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "directory": {
+                    "type": "string",
+                    "description": "Look only below this folder (default: the whole drive).",
+                },
+                "kinds": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(BLOAT_KINDS)},
+                    "description": "Only these kinds (default: all).",
+                },
+                "older_than_days": {
+                    "type": "number",
+                    "description": "Keep projects worked on in the last this many days (default: 14; 0 keeps none for that reason).",
+                    "default": 14,
+                },
+                "min_mb": {
+                    "type": "number",
+                    "description": "Leave out items smaller than this many MB (default: 50).",
+                    "default": 50,
+                },
+                "apply": {
+                    "type": "boolean",
+                    "description": "If true, permanently deletes the items in `paths`. Default false: preview only.",
+                    "default": False,
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "With apply=true: the `path` of each item to delete, copied from the preview.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum items to list, largest first (default: 20, max: 100).",
+                    "default": 20,
+                },
+            },
+        },
+    },
 ]
 
 # What MCP shows people instead of a tool's name (`title`). It is not in TOOLS, which is the 2024-11-05 catalog:
@@ -638,6 +703,7 @@ TOOL_TITLES: Dict[str, str] = {
     "ssd_status": "Drive Status",
     "ssd_auto_organize": "Auto-Organize Drive",
     "ssd_gitignore": "Gitignore Governance",
+    "ssd_bloat": "Free Space from Build Output",
 }
 
 
@@ -776,6 +842,7 @@ class SmartDriveMCPServer:
         "ssd_status": "handle_ssd_status",
         "ssd_auto_organize": "handle_ssd_auto_organize",
         "ssd_gitignore": "handle_ssd_gitignore",
+        "ssd_bloat": "handle_ssd_bloat",
     }
 
     def __init__(
@@ -957,6 +1024,24 @@ class SmartDriveMCPServer:
         if max_val is not None and res > max_val:
             res = max_val
         return res
+
+    @staticmethod
+    def _parse_float(val: Any, default: float) -> float:
+        """A number that is not negative; the default when `val` is not one (NaN included)."""
+        try:
+            number = float(val)
+        except (ValueError, TypeError, OverflowError):
+            return default
+        return number if 0 <= number < float("inf") else default
+
+    @staticmethod
+    def _parse_list(val: Any) -> List[str]:
+        """A list of strings; agents also send one string, or several with commas."""
+        if isinstance(val, str):
+            val = val.split(",")
+        if not isinstance(val, (list, tuple)):
+            return []
+        return [str(item).strip() for item in val if str(item).strip()]
 
     def get_db_path(self) -> str:
         root = self._ensure_root()
@@ -1727,6 +1812,126 @@ class SmartDriveMCPServer:
         else:
             raise ValueError(f"Unknown gitignore action: '{action}'. Expected 'audit' or 'apply'.")
 
+    def handle_ssd_bloat(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        root = self._resolve_safe_path(None)
+        start = self._resolve_safe_path(args.get("directory") or args.get("sub_dir"), must_exist=True)
+        apply_mode = self._parse_bool(args.get("apply"), default=False)
+        limit = self._parse_int(args.get("limit"), default=20, min_val=1, max_val=100)
+        older_than = self._parse_float(args.get("older_than_days"), default=14)
+        min_mb = self._parse_float(args.get("min_mb"), default=50)
+        kinds = [kind.lower() for kind in self._parse_list(args.get("kinds"))]
+        unknown = [kind for kind in kinds if kind not in BLOAT_KINDS]
+        if unknown:
+            raise ValueError(f"Unknown kinds: {', '.join(unknown)}. Use: {', '.join(BLOAT_KINDS)}")
+        # Names may hold a comma, so one string is one path here
+        raw_paths = args.get("paths")
+        raw_paths = [raw_paths] if isinstance(raw_paths, str) else raw_paths
+        wanted = [str(path) for path in raw_paths or [] if str(path).strip()] if isinstance(raw_paths, list) else []
+        if apply_mode and not wanted:
+            raise ValueError(
+                "apply=true needs `paths`: call ssd_bloat without apply, show the user the items, then pass the `path` "
+                "of each one they agreed to delete."
+            )
+
+        scanner = BloatScanner(
+            root,
+            kinds=kinds or None,
+            # An item asked for by name is found whatever its size
+            min_physical_bytes=0 if apply_mode else int(min_mb * 1024 * 1024),
+            min_idle_days=older_than,
+            start_dir=start,
+        )
+        report = scanner.scan()
+        findings = report["findings"]
+        result: Dict[str, Any] = {
+            "root": root,
+            "scanned": report["scanned"],
+            "dry_run": not apply_mode,
+            "older_than_days": older_than,
+        }
+        if apply_mode:
+            result.update(self._delete_bloat(root, findings, wanted))
+            return result
+
+        def item_of(finding: Dict[str, Any]) -> Dict[str, Any]:
+            item = {
+                "path": finding["rel_path"],
+                "kind": finding["kind"],
+                "size": format_bytes(finding["total_physical_bytes"]),
+                "bytes": finding["total_physical_bytes"],
+                "idle_days": finding["idle_days"],
+            }
+            if finding["reclaimable"]:
+                item["rebuild"] = finding["rebuild_hint"]
+            else:
+                item["kept"] = finding["blocked_reason"]
+                item["why"] = finding["detail"]
+            return item
+
+        free = [f for f in findings if f["reclaimable"]]
+        kept = [f for f in findings if not f["reclaimable"]]
+        free_bytes = sum(f["total_physical_bytes"] for f in free)
+        worktrees = report["linked_worktrees"]
+        result.update({
+            "reclaimable_count": len(free),
+            "reclaimable_bytes": free_bytes,
+            "reclaimable_size": format_bytes(free_bytes),
+            "reclaimable": [item_of(f) for f in free[:limit]],
+            "reclaimable_omitted": max(0, len(free) - limit),
+            "kept_count": len(kept),
+            "kept": [item_of(f) for f in kept[:limit]],
+            "kept_omitted": max(0, len(kept) - limit),
+            "git_worktrees": {
+                "total": len(worktrees),
+                "with_uncommitted_changes": sum(1 for w in worktrees if w["is_dirty"]),
+                "not_checked": sum(1 for w in worktrees if w["is_dirty"] is None),
+            },
+            "next_step": (
+                "Show the user these items. Delete the ones they agree to with apply=true and `paths`."
+                if free
+                else "Nothing here can be deleted safely. `kept` says why each item stays; a smaller older_than_days "
+                "or min_mb may show more."
+            ),
+        })
+        return result
+
+    def _delete_bloat(self, root: str, findings: List[Dict[str, Any]], wanted: List[str]) -> Dict[str, Any]:
+        """Deletes the `wanted` items of a fresh scan; what is not reclaimable, or not an item, is left and named."""
+        by_path = {os.path.normcase(f["path"]): f for f in findings}
+        chosen: List[Dict[str, Any]] = []
+        refused: List[Dict[str, str]] = []
+        for raw in dict.fromkeys(wanted):
+            finding = by_path.get(os.path.normcase(self._resolve_safe_path(raw)))
+            if finding is None:
+                refused.append({
+                    "path": raw,
+                    "why": "Not a build or dependency folder found by this scan; use a `path` from the preview",
+                })
+            elif not finding["reclaimable"]:
+                refused.append({"path": raw, "why": f"{finding['blocked_reason']}: {finding['detail']}"})
+            else:
+                chosen.append(finding)
+
+        done = purge_bloat({"findings": chosen}, root=root, dry_run=False)
+        deleted = [r["rel_path"] for r in done["results"] if r["status"] == "DELETED"]
+        refused.extend(
+            {"path": r["rel_path"], "why": r.get("error") or "Already gone"}
+            for r in done["results"] if r["status"] != "DELETED"
+        )
+        result: Dict[str, Any] = {
+            "deleted": deleted,
+            "deleted_bytes": done["reclaimed_physical_bytes"],
+            "deleted_size": format_bytes(done["reclaimed_physical_bytes"]),
+            "not_deleted": refused,
+        }
+        if deleted:
+            _, index_error = sync_index_after_moves(root, [], removed=[os.path.join(root, rel) for rel in deleted])
+            if index_error:
+                result["warnings"] = [
+                    f"The search index still lists the deleted files ({index_error}); call ssd_update_index."
+                ]
+        return result
+
     def dispatch_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         """Dispatches a tool call with 100% static AST-resolvable branching."""
         if name == "ssd_search":
@@ -1747,6 +1952,8 @@ class SmartDriveMCPServer:
             return self.handle_ssd_auto_organize(args)
         elif name == "ssd_gitignore":
             return self.handle_ssd_gitignore(args)
+        elif name == "ssd_bloat":
+            return self.handle_ssd_bloat(args)
         else:
             raise ValueError(f"Unknown tool '{name}'")
 

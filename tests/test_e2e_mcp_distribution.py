@@ -89,8 +89,8 @@ class TestTier1FeatureCoverage(BaseE2ETestCase):
     # --- R1: MCP Tool Token Efficiency, Pagination, Prompts & Registrar ---
 
     def test_r1_mcp_tools_catalog_and_prompts_efficiency(self) -> None:
-        """R1: Catalog declares all 8 tools with token-efficient prompts and boolean hints."""
-        self.assertEqual(len(TOOLS), 9, "Must expose exactly 9 standard MCP tools")
+        """R1: Catalog declares every tool once with token-efficient prompts and boolean hints."""
+        self.assertEqual(len(TOOLS), len({t["name"] for t in TOOLS}), "A tool is declared twice")
         tool_names = {t["name"] for t in TOOLS}
         expected_tools = {
             "ssd_search",
@@ -102,6 +102,7 @@ class TestTier1FeatureCoverage(BaseE2ETestCase):
             "ssd_status",
             "ssd_auto_organize",
             "ssd_gitignore",
+            "ssd_bloat",
         }
         self.assertEqual(tool_names, expected_tools)
 

@@ -23,7 +23,7 @@ SmartDrive-OS is a CLI and an MCP server for people who keep their projects on a
 
 - **Moving a project folder by hand breaks things.** Coding agents, IDEs, shortcuts, git worktrees and Python virtual environments remember folders by absolute path, and exFAT cannot leave a link at the old place. After a manual move the agent no longer finds its project, sessions and MCP servers, the IDE's recent-projects list points nowhere, and a moved venv still points at its old folder.
 - **SmartDrive moves and relinks in one step.** `smart-drive organize` previews by default; `--apply` moves the folders and rewrites every remembered path. Every move is journaled in `.smart_drive/moves.jsonl`, so `smart-drive undo --apply` puts the batch back and points everything at the original paths again.
-- **Coding agents can do it themselves.** The 9 MCP tools (`ssd_auto_organize`, `ssd_clean`, `ssd_search`, ...) work under the same safety rules: previews by default, system and app folders pinned in place, a whitelist that is never deleted.
+- **Coding agents can do it themselves.** The MCP tools (`ssd_auto_organize`, `ssd_clean`, `ssd_search`, ...) work under the same safety rules: previews by default, system and app folders pinned in place, a whitelist that is never deleted.
 
 ## Quick start
 
@@ -138,7 +138,7 @@ Windows refuses to rename a folder while a process holds a handle inside it, and
 
 ## Use with coding agents (MCP)
 
-SmartDrive-OS exposes a JSON-RPC 2.0 `stdio` MCP server with **9 tools**:
+SmartDrive-OS exposes a JSON-RPC 2.0 `stdio` MCP server with **10 tools**:
 
 1. `ssd_search`: Instant FTS5 search returning compact tokens (<2,000 tokens/query). *(read-only)*
 2. `ssd_audit`: Storage breakdown and cluster slack waste analytics at the drive's real cluster size, with compact formatting. *(read-only)*
@@ -149,6 +149,7 @@ SmartDrive-OS exposes a JSON-RPC 2.0 `stdio` MCP server with **9 tools**:
 7. `ssd_status`: SSD mount root status, shield health, and taxonomy status. *(read-only)*
 8. `ssd_auto_organize`: Autonomous drive auto-zoning and anti-slack relocation with `AcademicClassifier`. *(destructive)*
 9. `ssd_gitignore`: Stack-aware `.gitignore` governance, personal data defense, secrets audit, and safe untracking. *(idempotent)*
+10. `ssd_bloat`: Build output and dependencies that can be rebuilt (`target`, `node_modules`, `.venv`...), with their real size and how long each project has been idle; deletes only the items named. *(destructive)*
 
 The server speaks MCP 2026-07-28, where each request names its revision in `_meta` and `server/discover` lists the revisions it serves, and the older revisions that open with `initialize`: 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. `initialize` answers with the revision the client asks for, or with 2025-11-25 when it does not know that one. Tool titles and `structuredContent` appear in the revisions that define them, JSON-RPC batches are answered only in 2024-11-05 and 2025-03-26, the revisions that have them, and a 2024-11-05 client gets exactly the replies it always got.
 
@@ -159,6 +160,7 @@ The server speaks MCP 2026-07-28, where each request names its revision in `_met
 - `ssd_clean`: a `sub_dir` is judged like the whole-drive scan, folders above it included: inside an installed app nothing is scanned and `scan_skipped` names the folder and why; the result also lists what was `kept` and the `protected_by_system` folders. `nominal_bytes_reclaimed` is what the junk holds and `slack_bytes_reclaimed` the space it takes on the drive, worked out at the drive's real allocation unit (`cluster_size`; `cluster_size_source` is `detected`, or `assumed` when it cannot be read and the 512 KB exFAT cluster is used).
 - `ssd_find_duplicates`: `min_size` drops small files before anything is hashed, slack is worked out at the drive's real allocation unit (`cluster_size`; `cluster_size_source` is `detected`, or `assumed` when it cannot be read), and a `sub_dir` inside an installed app or a dependency tree is not scanned (`scan_skipped`).
 - `ssd_check_safety`: the storage root itself is reported protected (`is_storage_root`), and drive-relative paths such as `E:x` (Windows reads them against the drive's current folder) are refused.
+- `ssd_bloat`: a preview by default, of items over `min_mb` (50) in projects idle for `older_than_days` (14); `kept` says why each other item stays (`recent`, `shared`, `active_process`, `mcp_server`, `git_tracked`...). `apply: true` needs `paths`, the items the user agreed to, and deletes nothing else.
 
 </details>
 

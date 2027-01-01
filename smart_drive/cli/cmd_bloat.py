@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from smart_drive.core.bloat_scanner import BLOAT_KINDS, BloatScanner, purge_bloat
 from smart_drive.core.fsinfo import cluster_size_text
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
+from smart_drive.indexer.manager import sync_index_after_moves
 
 
 def _fmt_size(num_bytes: int) -> str:
@@ -71,6 +72,13 @@ def cmd_bloat(args: argparse.Namespace) -> int:
     if want_clean:
         clean_result = purge_bloat(report, root=root, dry_run=not apply_mode)
         report["clean"] = clean_result
+        gone = [os.path.join(root, r["rel_path"]) for r in clean_result.get("results", []) if r["status"] == "DELETED"]
+        if gone:
+            _, index_error = sync_index_after_moves(root, [], removed=gone)
+            if index_error:
+                sys.stderr.write(
+                    f"Warning: the search index still lists the deleted files ({index_error}); run `smart-drive update`\n"
+                )
 
     if as_json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
