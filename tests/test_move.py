@@ -102,6 +102,24 @@ class TestMove(_Drive):
         self.assertEqual([entry.name for entry in self.dev.iterdir()], ["App"])
         self.assertEqual(self.indexed(), ["03_Development_Projects/App/src/main.py"])
 
+    def test_undo_takes_back_a_change_of_case_only(self) -> None:
+        self.assertEqual(self.run_cli("move", str(self.app), str(self.dev / "App"), "--apply")[0], 0)
+        code, out, _ = self.run_cli("undo", "--apply")
+        self.assertEqual(code, 0)
+        self.assertNotIn("Conflict", out)
+        self.assertEqual([entry.name for entry in self.dev.iterdir()], ["app"])
+
+    def test_workspace_files_follow_there_and_back(self) -> None:
+        workspace = self.root / "app.code-workspace"
+        before = json.dumps({"folders": [{"path": "03_Development_Projects/app"}]})
+        workspace.write_text(before, encoding="utf-8")
+        self.assertEqual(self.run_cli("move", str(self.app), str(self.dev / "b"), "--apply")[0], 0)
+        self.assertIn("03_Development_Projects/b", workspace.read_text("utf-8"))
+        code, out, _ = self.run_cli("undo", "--apply")
+        self.assertEqual(code, 0)
+        self.assertIn("1 workspace file(s)", out)
+        self.assertEqual(json.loads(workspace.read_text("utf-8")), json.loads(before))
+
     def test_what_cannot_work_is_refused_with_the_way_out(self) -> None:
         (self.dev / "taken" / "x").mkdir(parents=True)
         (self.dev / "note.txt").write_text("x", encoding="utf-8")

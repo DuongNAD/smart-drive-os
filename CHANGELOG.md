@@ -24,6 +24,8 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Fixed
 
+- `undo`: the `.code-workspace` files and `ROADMAP_KANBAN.md` that `stage`, `projects --organize` or `move` had changed point back at the old place. They kept the new one, where nothing was left. `tests/test_move.py`.
+- `undo`: a change of case only (`App` to `app`) is taken back; on a drive that ignores case it was skipped as "already exists". `tests/test_move.py`.
 - `update <folder>` / `ssd_update_index`: a folder the index leaves out is no longer added by updating it alone, only for the next full run to drop it. It is taken out, with a note that names the rule. `tests/test_index_excludes.py`.
 - `bloat`: a `node_modules`, `target` or virtualenv that another folder reaches through a link is kept (`shared`), also when that folder is a git worktree outside the one scanned. It was listed as reclaimable, and deleting it would have broken the other worktree. `tests/test_bloat_scanner.py`.
 - `bloat`: a linked worktree git cannot read, such as one made on Windows and seen from a Mac, is `not checked` (`is_dirty: null`). It was called clean, with the command to remove it, though it may hold uncommitted work. `tests/test_bloat_scanner.py`.

@@ -9,12 +9,23 @@ import sys
 from typing import Any, Dict, List, Tuple
 
 from smart_drive.cli.cmd_organize import BUSY_APPS_UNKNOWN_NOTE, busy_apps_of, sync_index
+from smart_drive.cli.cmd_projects import _sync_workspaces
 from smart_drive.cli.cmd_relink import print_relink
 from smart_drive.core.auto_zoner import _move
 from smart_drive.core.git_locks import watching_repositories
 from smart_drive.core.move_hint import inspect_refused_move
 from smart_drive.core.relink import after_moves, last_undoable_moves, record_moves, relink
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
+
+
+def _taken(place: str, by: str) -> bool:
+    """Whether something else is at `place`. `App` and `app` are one folder on a drive that ignores case."""
+    if not os.path.lexists(place):
+        return False
+    try:
+        return not os.path.samefile(place, by)
+    except OSError:
+        return True
 
 
 def cmd_undo(args: argparse.Namespace) -> int:
@@ -63,7 +74,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
                 "dest": old_path,
                 "reason": "Moved item no longer exists at destination",
             })
-        elif os.path.lexists(old_path):
+        elif _taken(old_path, by=new_path):
             conflicts.append({
                 "src": new_path,
                 "dest": old_path,
@@ -132,7 +143,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
                 "reason": "Moved item no longer exists at destination",
             })
             continue
-        if os.path.lexists(dest):
+        if _taken(dest, by=src):
             conflicts.append({
                 "src": src,
                 "dest": dest,
@@ -163,7 +174,9 @@ def cmd_undo(args: argparse.Namespace) -> int:
         except OSError as err:
             sys.stderr.write(f"  ! Could not journal the items left to undo: {err}\n")
 
-    inc_res, index_error = sync_index(root, executed_moves, relinked) if executed_moves else (None, None)
+    ws_sync = _sync_workspaces(root, executed_moves) if executed_moves else None
+    inc_res, index_error = sync_index(root, executed_moves, relinked, ws_sync) if executed_moves else (None, None)
+    workspaces_changed = bool(ws_sync and ws_sync["written_files"])
 
     exit_code = 1 if errors else 0
 
@@ -185,6 +198,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
             "fsmonitor_stopped": fsmonitor_stopped,
             "relink": relinked.to_dict() if relinked else None,
             "index_update": inc_res,
+            **({"workspace_sync": ws_sync} if workspaces_changed else {}),
             **({"index_error": index_error} if index_error else {}),
         }, indent=2, ensure_ascii=False))
         return exit_code
@@ -206,6 +220,10 @@ def cmd_undo(args: argparse.Namespace) -> int:
         print(f"  ! Conflict skipped: {c['src']} -> {c['dest']} ({c['reason']})")
     for e in errors:
         sys.stderr.write(f"  ! Failed to restore: {e['src']} -> {e['dest']} ({e['error']})\n")
+    if ws_sync and workspaces_changed:
+        names = [f"{ws_sync['updated_count']} workspace file(s)"] if ws_sync["updated_count"] else []
+        names += ["ROADMAP_KANBAN.md"] if ws_sync["roadmap_kanban"] else []
+        print(f"  - Updated: {' and '.join(names)}")
     if inc_res:
         print(f"  - Index updated: +{inc_res['added']} ~{inc_res['modified']} -{inc_res['deleted']}")
     if relinked and (relinked.changed or relinked.warnings or relinked.errors):
