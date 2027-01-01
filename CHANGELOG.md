@@ -7,6 +7,10 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+## [1.8.2] - 2027-01-01
+
+Upgrade if you keep more than one SmartDrive drive attached: a command printed for one of them could run on the other.
+
 ### Fixed
 
 - `move`, `undo`, `checkup`, `relink --find`, `paths --broken`, `sentinel`, `ssd_move` (MCP) and `Smart_Organize`: the command they print names the drive it is for (`--root`). With two drives attached, a pasted `smart-drive undo --apply` ran on the drive of the current folder or of `SMART_DRIVE_ROOT`, and could take back a move on the other one. `tests/test_printed_commands.py`.
@@ -631,7 +635,8 @@ in the same release.
   for `wow! a!b!c`, and "Goodbye!" and the Python-missing error printed without their `!`. Delayed expansion is now off;
   only the line of `SmartDrive.bat` that shows the drive root switches it on.
 
-[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.1...main
+[Unreleased]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.2...main
+[1.8.2]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.1...v1.8.2
 [1.8.1]: https://github.com/DuongNAD/smart-drive-os/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/DuongNAD/smart-drive-os/compare/v1.6.0...v1.7.0
