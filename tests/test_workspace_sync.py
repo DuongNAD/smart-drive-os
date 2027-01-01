@@ -7,6 +7,8 @@ Milestone M4 Verification Suite:
 4. Test `projects --organize --apply` triggering workspace sync.
 5. Test `smart-drive checkup` WIP overload and unorganized projects detection.
 6. Test MCP `ssd_auto_organize` with `subzone_projects=True` and `subzone_projects=False`.
+7. Test that AppleDouble `._*.code-workspace` sidecars and unreadable files do not stop the sync, and that
+   `stage` / `projects --organize` say so when something was not updated.
 
 100% Python Standard Library unittest.
 """
@@ -36,6 +38,12 @@ from smart_drive.core.workspace_sync import WorkspaceSynchronizer
 from smart_drive.mcp.server import SmartDriveMCPServer
 import smart_drive.core.relink as relink_module
 from tests.helpers import SmartDriveTestCase
+
+# The first bytes of the sidecar macOS writes beside a file on exFAT. The 0xb0 of the first entry's length is not UTF-8.
+APPLE_DOUBLE_BYTES = (
+    b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        "
+    b"\x00\x02\x00\x00\x00\x09\x00\x00\x00\x32\x00\x00\x0e\xb0\x00\x00\x00\x02\x00\x00\x0e\xe2\x00\x00\x01\x1e"
+)
 
 
 class TestWorkspaceSyncUnit(SmartDriveTestCase):
@@ -193,6 +201,72 @@ class TestWorkspaceSyncUnit(SmartDriveTestCase):
         self.assertEqual(ws_file.read_text(encoding="utf-8"), orig_content)
 
 
+class TestWorkspaceSyncUnreadableFiles(SmartDriveTestCase):
+    """One file the sync cannot read never keeps the other workspace files and the roadmap from being updated."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = self.test_dir / "mock_drive"
+        self.dev_dir = self.root / "03_Development_Projects"
+        self.dev_dir.mkdir(parents=True)
+        self.moves = [(str(self.dev_dir / "my_app"), str(self.dev_dir / "01_Active_Focus" / "my_app"))]
+        self.ws_file = self.dev_dir / "Main.code-workspace"
+        self.ws_file.write_text(json.dumps({"folders": [{"path": "my_app"}]}), encoding="utf-8")
+        self.kanban = self.dev_dir / "ROADMAP_KANBAN.md"
+        self.kanban.write_text("- [my_app](my_app)\n", encoding="utf-8")
+
+    def _folder_path(self, ws_file: Path) -> str:
+        return json.loads(ws_file.read_text(encoding="utf-8"))["folders"][0]["path"]
+
+    def test_apple_double_sidecars_are_not_workspace_files(self) -> None:
+        """The `._*.code-workspace` files macOS writes on exFAT are ignored, at the root and below."""
+        root_ws = self.root / "Drive.code-workspace"
+        root_ws.write_text(json.dumps({"folders": [{"path": "03_Development_Projects/my_app"}]}), encoding="utf-8")
+        sidecars = [self.root / "._Drive.code-workspace", self.dev_dir / "._Main.code-workspace"]
+        for sidecar in sidecars:
+            sidecar.write_bytes(APPLE_DOUBLE_BYTES)
+
+        res = WorkspaceSynchronizer(str(self.root)).sync_all(self.moves)
+
+        self.assertEqual(sorted(res["updated_workspaces"]), sorted([str(root_ws), str(self.ws_file)]))
+        self.assertEqual(self._folder_path(root_ws), "03_Development_Projects/01_Active_Focus/my_app")
+        self.assertEqual(self._folder_path(self.ws_file), "01_Active_Focus/my_app")
+        self.assertTrue(res["kanban_updated"])
+        self.assertEqual(self.kanban.read_text(encoding="utf-8"), "- [my_app](01_Active_Focus/my_app)\n")
+        self.assertEqual(res["errors"], [])
+        for sidecar in sidecars:
+            self.assertEqual(sidecar.read_bytes(), APPLE_DOUBLE_BYTES)
+
+    def test_unreadable_workspace_files_are_skipped_and_reported(self) -> None:
+        """A file that is not UTF-8 and one that is not JSON are left as they are; the rest is updated."""
+        # Both sort before Main.code-workspace, so the sync meets them first
+        not_utf8 = self.dev_dir / "A_Latin1.code-workspace"
+        not_utf8.write_bytes('{"folders": [{"path": "my_app", "name": "D\u1ef1 \u00e1n"}]}'.encode("utf-16"))
+        not_json = self.dev_dir / "B_Broken.code-workspace"
+        not_json.write_text('{"folders": [{"path": "my_app"}', encoding="utf-8")
+        before = (not_utf8.read_bytes(), not_json.read_bytes())
+
+        res = WorkspaceSynchronizer(str(self.root)).sync_all(self.moves)
+
+        self.assertEqual(res["updated_workspaces"], [str(self.ws_file)])
+        self.assertEqual(self._folder_path(self.ws_file), "01_Active_Focus/my_app")
+        self.assertTrue(res["kanban_updated"])
+        self.assertEqual([e["path"] for e in res["errors"]], [str(not_utf8), str(not_json)])
+        self.assertTrue(all(e["error"] for e in res["errors"]))
+        self.assertEqual((not_utf8.read_bytes(), not_json.read_bytes()), before)
+
+    def test_unreadable_roadmap_keeps_the_workspace_result(self) -> None:
+        """A ROADMAP_KANBAN.md that is not UTF-8 is reported; the workspace files are still updated and counted."""
+        self.kanban.write_bytes(b"- [my_app](my_app) \xb0\n")
+
+        res = WorkspaceSynchronizer(str(self.root)).sync_all(self.moves)
+
+        self.assertEqual(res["updated_workspaces"], [str(self.ws_file)])
+        self.assertFalse(res["kanban_updated"])
+        self.assertEqual([e["path"] for e in res["errors"]], [str(self.kanban)])
+        self.assertEqual(self.kanban.read_bytes(), b"- [my_app](my_app) \xb0\n")
+
+
 class TestRoadmapKanbanSync(SmartDriveTestCase):
     """Unit tests for ROADMAP_KANBAN.md link and table path rewriting."""
 
@@ -287,6 +361,7 @@ class TestCliIntegrationWorkspaceSync(SmartDriveTestCase):
             ),
             patch.object(SystemRefIndex, "collect", return_value=SystemRefIndex([])),
             patch("smart_drive.cli.cmd_projects.busy_apps_of", return_value=([], False)),
+            patch.dict(os.environ, {"SMART_DRIVE_ROOT": str(self.drive_root)}),
         ]
         for p in self._patchers:
             p.start()
@@ -354,6 +429,79 @@ class TestCliIntegrationWorkspaceSync(SmartDriveTestCase):
 
         ws_data = json.loads(ws_file.read_text(encoding="utf-8"))
         self.assertEqual(ws_data["folders"][0]["path"], "02_Wave_Incubator/scaffold_tool")
+
+    def _run_cli(self, *args: str) -> "tuple[int, str, str]":
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            ret = cli_main([*args, "--root", str(self.drive_root)])
+        return ret, out.getvalue(), err.getvalue()
+
+    def test_stage_twice_with_a_sidecar_written_in_between(self) -> None:
+        """macOS writes `._X.code-workspace` after the first stage rewrote X: the second stage still updates X."""
+        for name in ("first_app", "second_app"):
+            self._seed_git_repo(self.dev_dir / name)
+        ws_file = self.dev_dir / "All.code-workspace"
+        ws_file.write_text(
+            json.dumps({"folders": [{"path": "first_app"}, {"path": "second_app"}]}), encoding="utf-8"
+        )
+        kanban = self.dev_dir / "ROADMAP_KANBAN.md"
+        kanban.write_text("- [first_app](first_app)\n- [second_app](second_app)\n", encoding="utf-8")
+
+        self.assertEqual(self._run_cli("stage", "first_app", "incubator", "--apply")[0], 0)
+        (self.dev_dir / "._All.code-workspace").write_bytes(APPLE_DOUBLE_BYTES)
+        ret, out, err = self._run_cli("stage", "second_app", "incubator", "--apply")
+
+        self.assertEqual(ret, 0)
+        folders = json.loads(ws_file.read_text(encoding="utf-8"))["folders"]
+        self.assertEqual(
+            [f["path"] for f in folders], ["02_Wave_Incubator/first_app", "02_Wave_Incubator/second_app"]
+        )
+        self.assertEqual(
+            kanban.read_text(encoding="utf-8"),
+            "- [first_app](02_Wave_Incubator/first_app)\n- [second_app](02_Wave_Incubator/second_app)\n",
+        )
+        self.assertIn("Workspaces updated: 1", out)
+        self.assertNotIn("Warning", err)
+
+    def test_stage_and_organize_warn_when_the_sync_fails(self) -> None:
+        """The folder has moved, so the command succeeds, but it says that the references were not updated."""
+        commands = {
+            "stage_app": ("stage", "stage_app", "incubator", "--apply"),
+            "organize_app": ("projects", "--organize", "--apply"),
+        }
+        for name, args in commands.items():
+            for extra in ((), ("--json",)):
+                project = name + "_json" * len(extra)
+                with self.subTest(command=args[0], json=bool(extra)):
+                    self._seed_git_repo(self.dev_dir / project)
+                    argv = [project if a == name else a for a in args]
+                    with patch.object(WorkspaceSynchronizer, "sync_all", side_effect=RuntimeError("disk went away")):
+                        ret, out, err = self._run_cli(*argv, *extra)
+
+                    self.assertEqual(ret, 0)
+                    self.assertFalse((self.dev_dir / project).exists())
+                    self.assertIn("Warning:", err)
+                    self.assertIn("ROADMAP_KANBAN.md", err)
+                    self.assertIn("disk went away", err)
+                    if extra:
+                        self.assertIsNone(json.loads(out)["workspace_sync"])
+
+    def test_stage_and_organize_name_the_files_they_skipped(self) -> None:
+        """A workspace file that cannot be read is named in a warning; --json keeps stdout pure JSON and lists it."""
+        bad = self.dev_dir / "Bad.code-workspace"
+        bad.write_bytes(b'{"folders": [{"path": "caf\xe9"}]}')
+        commands = {
+            "stage_app": ("stage", "stage_app", "incubator", "--apply", "--json"),
+            "organize_app": ("projects", "--organize", "--apply", "--json"),
+        }
+        for project, args in commands.items():
+            with self.subTest(command=args[0]):
+                self._seed_git_repo(self.dev_dir / project)
+                ret, out, err = self._run_cli(*args)
+
+                self.assertEqual(ret, 0)
+                self.assertIn(f"Warning: {bad} was not updated", err)
+                self.assertEqual([e["path"] for e in json.loads(out)["workspace_sync"]["errors"]], [str(bad)])
 
 
 class TestCheckupHealthWipAndUnorganized(SmartDriveTestCase):

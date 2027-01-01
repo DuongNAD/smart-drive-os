@@ -7,6 +7,11 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `stage` / `projects --organize` / `ssd_auto_organize`: the `._*.code-workspace` file macOS writes beside a workspace on an exFAT drive no longer stops the path update. It was read as a workspace, is not UTF-8, and from the second move on neither the `.code-workspace` files nor `ROADMAP_KANBAN.md` were updated. A workspace file or a roadmap that cannot be read is now skipped alone and listed in `workspace_sync.errors`. `tests/test_workspace_sync.py`.
+- `stage` / `projects --organize`: a warning on stderr names each file that was not updated, or says that the whole step failed; it failed in silence before. `tests/test_workspace_sync.py`.
+
 ## [1.7.0] - 2026-12-22
 
 macOS: what the system uses stays where it is, and `health`, `checkup` and `shield` know the Mac they run on.
