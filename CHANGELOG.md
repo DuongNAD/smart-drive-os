@@ -9,6 +9,7 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Added
 
+- `move` / `ssd_move` (MCP): moves or renames one file or folder to a place you name. Coding agents, IDEs, shortcuts, git worktrees, virtualenvs, workspace files and the search index follow, and `undo` takes it back. `organize` and `stage` choose the place themselves, so agents used `mv` for a plain rename and everything that remembered the path broke. It previews by default, overwrites nothing, and refuses with the way out: the standard folders, `.git`, part of a lesson, what the system depends on, the folder the calling session works in. `tests/test_move.py`.
 - `index` / `update`: `--exclude` leaves a folder out of the search index and `--include` brings back one that a default leaves out (such as `Downloads`). Both take a name (`node_modules`), a pattern (`*-wt`) or a path from the drive root, and are kept in `.smart_drive/config.json` (`index_exclude`), so later runs, the commands that move folders and `ssd_update_index` follow them. `tests/test_index_excludes.py`.
 - `ssd_bloat` (MCP): coding agents can free disk space without `du` and `rm -rf`. It previews the build output and dependency folders that can be rebuilt, over 50 MB and in projects idle for 14 days, and says why it keeps the others. `apply: true` deletes only the items named in `paths`, so an item that appeared after the preview the user saw is never deleted. `tests/test_mcp_bloat.py`.
 - `bloat --clean --apply`: the deleted folders leave the search index too.

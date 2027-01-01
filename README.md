@@ -23,7 +23,7 @@ SmartDrive-OS is a CLI and an MCP server for people who keep their projects on a
 
 - **Moving a project folder by hand breaks things.** Coding agents, IDEs, shortcuts, git worktrees and Python virtual environments remember folders by absolute path, and exFAT cannot leave a link at the old place. After a manual move the agent no longer finds its project, sessions and MCP servers, the IDE's recent-projects list points nowhere, and a moved venv still points at its old folder.
 - **SmartDrive moves and relinks in one step.** `smart-drive organize` previews by default; `--apply` moves the folders and rewrites every remembered path. Every move is journaled in `.smart_drive/moves.jsonl`, so `smart-drive undo --apply` puts the batch back and points everything at the original paths again.
-- **Coding agents can do it themselves.** The MCP tools (`ssd_auto_organize`, `ssd_clean`, `ssd_search`, ...) work under the same safety rules: previews by default, system and app folders pinned in place, a whitelist that is never deleted.
+- **Coding agents can do it themselves.** The MCP tools (`ssd_move`, `ssd_bloat`, `ssd_search`, ...) work under the same safety rules: previews by default, system and app folders pinned in place, a whitelist that is never deleted.
 
 ## Quick start
 
@@ -138,7 +138,7 @@ Windows refuses to rename a folder while a process holds a handle inside it, and
 
 ## Use with coding agents (MCP)
 
-SmartDrive-OS exposes a JSON-RPC 2.0 `stdio` MCP server with **10 tools**:
+SmartDrive-OS exposes a JSON-RPC 2.0 `stdio` MCP server with **11 tools**:
 
 1. `ssd_search`: Instant FTS5 search returning compact tokens (<2,000 tokens/query). *(read-only)*
 2. `ssd_audit`: Storage breakdown and cluster slack waste analytics at the drive's real cluster size, with compact formatting. *(read-only)*
@@ -150,6 +150,7 @@ SmartDrive-OS exposes a JSON-RPC 2.0 `stdio` MCP server with **10 tools**:
 8. `ssd_auto_organize`: Autonomous drive auto-zoning and anti-slack relocation with `AcademicClassifier`. *(destructive)*
 9. `ssd_gitignore`: Stack-aware `.gitignore` governance, personal data defense, secrets audit, and safe untracking. *(idempotent)*
 10. `ssd_bloat`: Build output and dependencies that can be rebuilt (`target`, `node_modules`, `.venv`...), with their real size and how long each project has been idle; deletes only the items named. *(destructive)*
+11. `ssd_move`: Moves or renames one file or folder to the place you name; coding agents, IDEs, worktrees, virtualenvs and the index follow. *(destructive)*
 
 The server speaks MCP 2026-07-28, where each request names its revision in `_meta` and `server/discover` lists the revisions it serves, and the older revisions that open with `initialize`: 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. `initialize` answers with the revision the client asks for, or with 2025-11-25 when it does not know that one. Tool titles and `structuredContent` appear in the revisions that define them, JSON-RPC batches are answered only in 2024-11-05 and 2025-03-26, the revisions that have them, and a 2024-11-05 client gets exactly the replies it always got.
 
@@ -187,6 +188,7 @@ Codex (`~/.codex/config.toml`):
 [mcp_servers.smart-drive]
 command = "uvx"
 args = ["smart-drive-os", "mcp"]
+tool_timeout_sec = 300  # Codex gives up after 60 s; a scan of a whole large drive can take longer
 ```
 With pipx use `"command": "smart-drive", "args": ["mcp"]` instead. Apps started from the desktop (Claude Desktop on macOS, for example) may not see `~/.local/bin`: if `uvx` or `smart-drive` is not found, put its full path in `command` (`which uvx` or `where uvx`); `smart-drive mcp register` writes full paths by itself. To pin a drive add `"--root", "E:\\"` to `args` or set `SMART_DRIVE_ROOT`; otherwise it looks for a SmartDrive root above the folder the agent starts it in, then on attached drives.
 
@@ -408,7 +410,7 @@ High-capacity external SSDs (such as the Kingston XS2000 2 TB) format exFAT with
 ## CLI reference
 
 <details>
-<summary>All 28 commands and their key arguments</summary>
+<summary>All 29 commands and their key arguments</summary>
 
 All commands run via `smart-drive <command>`, `python -m smart_drive <command>`, or `py -m smart_drive <command>` (Windows when `python` is not on `PATH`):
 
@@ -420,11 +422,12 @@ All commands run via `smart-drive <command>`, `python -m smart_drive <command>`,
 | `init` | `--profile <name>`, `--root <path>`, `--force`, `--json` | 1-touch drive setup, taxonomy creation, anti-indexing shield installation, and FTS5 DB seeding. |
 | `status` | `--root <path>`, `--json` | Inspect SSD mount point, detected filesystem, geometry, shield health, and taxonomy status. |
 | `audit` | `--root <path>`, `--html [file]`, `--json`, `--markdown`, `--export <file>` | Storage & cluster slack audit using the drive's real cluster size (4 KB NTFS, 512 KB exFAT, etc.). `--html` exports a self-contained offline treemap report (default `<root>/.smart_drive/reports/audit.html`). Hard links counted once; symlinks/junctions skipped and counted. |
+| `move` | `<old> <new>`, `--apply`, `--dry-run`, `--root <path>`, `--json` | Moves or renames one file or folder and relinks everything that remembers its path, as `organize` does for the places it chooses. Previews by default, overwrites nothing, and `undo` takes it back. |
 | `bloat` | `[path]`, `--root <path>`, `--older-than <days>`, `--kind <list>`, `--min-mb <n>`, `--clean`, `--apply`, `--json` | Scans dev-artifact bloat (`rust-target`, `node-modules`, `composer-vendor`, `python-venv`, `web-build`, `toolchain-docs`) with real-cluster physical allocation and safely reclaims with `--clean --apply` while protecting release binaries, git-tracked trees, registered MCP servers, and running processes. |
 | `clean` | `--dry-run` *(default)*, `--apply`, `--tier {1,2,3}`, `--only-tier {1,2,3}`, `--no-quarantine`, `--list-quarantine`, `--restore <batch\|latest>`, `--purge-quarantine`, `--older-than <days>` *(default 30, `0` = every batch)*, `--log`, `--json` | Junk cleaner with mandatory dry-run and inviolable whitelist; it skips installed packages, folders the system depends on and git-tracked entries, and reports what it kept. `--apply` deletes regenerable Tier 1-2 junk permanently and at once (preview first) and quarantines only Tier 3 junk to `<root>/.smart_drive/quarantine/<batch_id>/` (restorable via `--restore`; `--no-quarantine` deletes Tier 3 too). Allocated sizes are worked out at the drive's real allocation unit (512 KB when it cannot be read): `--json` gives each item's `allocated_size` and says which unit as `cluster_size` and `cluster_size_source` (`detected`, or `assumed` when the 512 KB is used). |
 | `search` | `<query>`, `--ext <ext>`, `--size <spec>`, `--category <cat>`, `--kind <k>`, `--limit <n>`, `--json` | Sub-10ms SQLite FTS5 multi-criteria query parser with BM25 ranking. |
 | `organize` | `--dry-run`, `--apply`, `--clean`, `--json` | Auto-zoning, loose-file relocation, `AcademicClassifier` routing, `protected_by_system` guard, and agent/IDE/shortcut relinking; logs move batches to `.smart_drive/moves.jsonl`. |
-| `undo` | `--apply`, `--dry-run`, `--root <path>`, `--json` | Reverses the latest `organize`/`classify` move batch that has not been undone yet, skips items instead of overwriting when the original place is taken, and relinks agents/IDEs/shortcuts back to the original paths (dry-run default). |
+| `undo` | `--apply`, `--dry-run`, `--root <path>`, `--json` | Reverses the latest `organize`/`classify`/`projects`/`stage`/`move` batch that has not been undone yet, skips items instead of overwriting when the original place is taken, and relinks agents/IDEs/shortcuts back to the original paths (dry-run default). |
 | `relink` | `[OLD NEW]`, `--find`, `--apply`, `--ask`, `--wait [MIN]`, `--root <path>`, `--dry-run`, `--json` | Rewrites project/MCP paths in coding agents, VS Code/Cursor/Windsurf/Antigravity (`storage.json` & `state.vscdb`), JetBrains (`recentProjects.xml`), Obsidian (`obsidian.json`), Windows `.lnk` shortcuts, Claude Code history, git worktrees, and `.venv`. |
 | `paths` | `--broken`, `--fix`, `--dry-run`, `--root <path>`, `--json` | Scans IDE histories, coding agent configs, Obsidian vaults, Windows `.lnk` shortcuts, and `PATH` for broken paths; suggests where moved folders went and repairs sure matches with `--fix`. |
 | `sentinel` | `--root <path>`, `--auto-heal`, `--no-heal`, `--json` | 1-touch health audit (detected filesystem, volume capacity alerts, exFAT build-cache shield status, git repo status) and shield self-healing (alias: `agent-check`). |

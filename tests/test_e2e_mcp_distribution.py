@@ -103,6 +103,7 @@ class TestTier1FeatureCoverage(BaseE2ETestCase):
             "ssd_auto_organize",
             "ssd_gitignore",
             "ssd_bloat",
+            "ssd_move",
         }
         self.assertEqual(tool_names, expected_tools)
 

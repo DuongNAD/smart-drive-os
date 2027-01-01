@@ -11,6 +11,7 @@ The tools autonomous AI coding agents get:
 8. ssd_auto_organize: Autonomous drive auto-zoning, cleaning & rebalancing.
 9. ssd_gitignore: .gitignore governance per repository stack.
 10. ssd_bloat: Build output and dependency folders that can be rebuilt: what they take, what is in use, and deleting them.
+11. ssd_move: Moves or renames one file or folder, and repairs what remembers its path.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from smart_drive.core.duplicates import DuplicateDetector
 from smart_drive.core.exfat_compat import ExFatEngine
 from smart_drive.core.fsinfo import detect_filesystem, slack_cluster
 from smart_drive.core.junk_detector import JunkDetector, junk_type
+from smart_drive.core.mover import move_item
 from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
 from smart_drive.core.relink import after_moves, relink
 from smart_drive.indexer.db import DatabaseManager
@@ -689,6 +691,49 @@ TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "ssd_move",
+        "description": (
+            "Move or rename one file or folder of the drive to the place you name. Use this instead of `mv`, `Move-Item` "
+            "or renaming by hand: it rewrites the old path in coding agents (projects, chat history, MCP servers), IDEs, "
+            "shortcuts, git worktrees, Python virtualenvs and workspace files, and updates the search index. Nothing is "
+            "overwritten. The default is a preview of what would follow; call again with apply=true to move. The user "
+            "can take it back with `smart-drive undo --apply`. To sort many loose items into the standard folders use "
+            "ssd_auto_organize."
+        ),
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string",
+                    "description": "The file or folder to move, from the drive root (03_Development_Projects/app) or as a full path.",
+                },
+                "destination": {
+                    "type": "string",
+                    "description": (
+                        "Its whole new path, name included (03_Development_Projects/01_Active_Focus/app). Folders on "
+                        "the way are created."
+                    ),
+                },
+                "apply": {
+                    "type": "boolean",
+                    "description": "If true, moves it. Default false: preview only.",
+                    "default": False,
+                },
+            },
+            "required": ["source", "destination"],
+        },
+    },
 ]
 
 # What MCP shows people instead of a tool's name (`title`). It is not in TOOLS, which is the 2024-11-05 catalog:
@@ -704,6 +749,7 @@ TOOL_TITLES: Dict[str, str] = {
     "ssd_auto_organize": "Auto-Organize Drive",
     "ssd_gitignore": "Gitignore Governance",
     "ssd_bloat": "Free Space from Build Output",
+    "ssd_move": "Move or Rename a Folder",
 }
 
 
@@ -843,6 +889,7 @@ class SmartDriveMCPServer:
         "ssd_auto_organize": "handle_ssd_auto_organize",
         "ssd_gitignore": "handle_ssd_gitignore",
         "ssd_bloat": "handle_ssd_bloat",
+        "ssd_move": "handle_ssd_move",
     }
 
     def __init__(
@@ -1819,6 +1866,38 @@ class SmartDriveMCPServer:
         else:
             raise ValueError(f"Unknown gitignore action: '{action}'. Expected 'audit' or 'apply'.")
 
+    def _resolve_entry(self, raw: str) -> str:
+        """The full path of a file or folder by the name given, inside the root.
+
+        Unlike _resolve_safe_path it does not follow a link in the last part and keeps the case asked for, which is
+        what a rename from `App` to `app` is about.
+        """
+        whole = self._resolve_safe_path(raw)
+        head, _, last = raw.strip().replace("\\", "/").rstrip("/").rpartition("/")
+        if last in ("", ".", "..") or whole == self._resolve_safe_path(None):
+            return whole
+        return os.path.join(self._resolve_safe_path(f"{head}/" if head else None), last)
+
+    def handle_ssd_move(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        for name in ("source", "destination"):
+            if not str(args.get(name) or "").strip():
+                return {"error": f"Missing required argument '{name}'"}
+        source = self._resolve_entry(str(args["source"]))
+        destination = self._resolve_entry(str(args["destination"]))
+        apply_mode = self._parse_bool(args.get("apply"), default=False)
+        outcome = move_item(self._ensure_root(), source, destination, dry_run=not apply_mode)
+        result = outcome.summary()
+        if not apply_mode:
+            result["next_step"] = "Nothing was moved yet. If this is what the user wants, call again with apply=true."
+        elif result["restart"]:
+            result["next_step"] = (
+                f"Tell the user to restart {', '.join(result['restart'])}, and to run `smart-drive relink` once they are "
+                "closed: an open program may write the old path back."
+            )
+        else:
+            result["next_step"] = "Use the new path from now on. `smart-drive undo --apply` takes the move back."
+        return result
+
     def handle_ssd_bloat(self, args: Dict[str, Any]) -> Dict[str, Any]:
         root = self._resolve_safe_path(None)
         start = self._resolve_safe_path(args.get("directory") or args.get("sub_dir"), must_exist=True)
@@ -1961,6 +2040,8 @@ class SmartDriveMCPServer:
             return self.handle_ssd_gitignore(args)
         elif name == "ssd_bloat":
             return self.handle_ssd_bloat(args)
+        elif name == "ssd_move":
+            return self.handle_ssd_move(args)
         else:
             raise ValueError(f"Unknown tool '{name}'")
 

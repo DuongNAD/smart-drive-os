@@ -136,6 +136,8 @@ CLI_PREVIEWS: List[CliPreview] = [
     ("bloat", lambda d: ["bloat", "--root", str(d)], (0,)),
     ("bloat --json", lambda d: ["bloat", "--root", str(d), "--json"], (0,)),
     ("bloat --clean", lambda d: ["bloat", "--root", str(d), "--clean"], (0,)),
+    ("move", lambda d: ["move", str(d / "my_service"), str(d / "03_Development_Projects" / "svc"), "--root", str(d)], (0,)),
+    ("move --json", lambda d: ["move", str(d / "my_service"), str(d / "svc"), "--root", str(d), "--json"], (0,)),
     ("shield", lambda d: ["shield", "--root", str(d)], (0,)),
     ("shield --json", lambda d: ["shield", "--root", str(d), "--json"], (0,)),
 ]
@@ -157,6 +159,7 @@ MCP_PREVIEWS: List[McpPreview] = [
     ("ssd_auto_organize", {"apply": False, "clean": True}),
     ("ssd_bloat", {"min_mb": 0, "older_than_days": 0}),
     ("ssd_bloat", {"paths": ["web/node_modules"]}),  # naming items without apply=true is still a preview
+    ("ssd_move", {"source": "my_service", "destination": "03_Development_Projects/my_service"}),
 ]
 
 

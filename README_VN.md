@@ -137,7 +137,7 @@ Windows không cho đổi tên thư mục khi có tiến trình đang giữ hand
 
 ## Dùng Với Coding Agent (MCP)
 
-SmartDrive-OS cung cấp máy chủ MCP chuẩn JSON-RPC 2.0 qua `stdio` với **10 công cụ**:
+SmartDrive-OS cung cấp máy chủ MCP chuẩn JSON-RPC 2.0 qua `stdio` với **11 công cụ**:
 
 1. `ssd_search`: Tìm kiếm FTS5 tức thì trả về token rút gọn (<2.000 tokens/truy vấn). *(chỉ đọc)*
 2. `ssd_audit`: Thống kê dung lượng và phân tích lãng phí cluster slack theo cluster thật của ổ, có chế độ nén gọn. *(chỉ đọc)*
@@ -149,6 +149,7 @@ SmartDrive-OS cung cấp máy chủ MCP chuẩn JSON-RPC 2.0 qua `stdio` với *
 8. `ssd_auto_organize`: Tự phân luồng và gom file giảm lãng phí slack kết hợp `AcademicClassifier`. *(sắp xếp/xóa rác)*
 9. `ssd_gitignore`: Kiểm toán và áp dụng khối `.gitignore` theo stack, bảo vệ dữ liệu cá nhân, kiểm toán secret và untrack an toàn. *(idempotent)*
 10. `ssd_bloat`: Tìm thư mục build và thư viện có thể tạo lại (`target`, `node_modules`, `.venv`...), kèm dung lượng thật và số ngày dự án không dùng; chỉ xóa những mục được nêu tên. *(xóa dữ liệu)*
+11. `ssd_move`: Chuyển hoặc đổi tên một tệp hay thư mục tới nơi bạn chỉ định; coding agent, IDE, worktree, virtualenv và chỉ mục đi theo. *(thay đổi dữ liệu)*
 
 Máy chủ hỗ trợ MCP 2026-07-28, trong đó mỗi request ghi phiên bản của nó trong `_meta` và `server/discover` liệt kê các phiên bản được phục vụ, cùng các phiên bản cũ mở đầu bằng `initialize`: 2025-11-25, 2025-06-18, 2025-03-26 và 2024-11-05. `initialize` trả lời đúng phiên bản client xin, hoặc 2025-11-25 khi không biết phiên bản đó. Tiêu đề công cụ và `structuredContent` chỉ có ở các phiên bản định nghĩa chúng, batch JSON-RPC chỉ được trả lời ở 2024-11-05 và 2025-03-26, hai phiên bản có batch, còn client 2024-11-05 nhận đúng những câu trả lời như trước.
 
@@ -186,6 +187,7 @@ Codex (`~/.codex/config.toml`):
 [mcp_servers.smart-drive]
 command = "uvx"
 args = ["smart-drive-os", "mcp"]
+tool_timeout_sec = 300  # Codex bỏ cuộc sau 60 giây; quét cả một ổ lớn có thể lâu hơn
 ```
 Cài bằng pipx thì dùng `"command": "smart-drive", "args": ["mcp"]`. Ứng dụng có giao diện đồ họa (ví dụ Claude Desktop trên macOS) có thể không thấy `~/.local/bin`: nếu báo không tìm thấy `uvx` hay `smart-drive`, hãy ghi đường dẫn đầy đủ vào `command` (xem bằng `which uvx` hoặc `where uvx`); `smart-drive mcp register` tự ghi đường dẫn đầy đủ. Muốn cố định ổ đĩa, thêm `"--root", "E:\\"` vào `args` hoặc đặt biến `SMART_DRIVE_ROOT`; nếu không, máy chủ tìm thư mục gốc SmartDrive từ thư mục mà agent khởi động nó trở lên, rồi đến các ổ đang gắn vào máy.
 
@@ -407,7 +409,7 @@ Các ổ SSD di động dung lượng lớn (như Kingston XS2000 2 TB) định 
 ## Bảng Tra Cứu Lệnh CLI
 
 <details>
-<summary>Toàn bộ 28 lệnh và tham số chính</summary>
+<summary>Toàn bộ 29 lệnh và tham số chính</summary>
 
 Mọi lệnh chạy qua `smart-drive <lệnh>`, `python -m smart_drive <lệnh>` hoặc `py -m smart_drive <lệnh>` (trên Windows khi `python` không có trong `PATH`):
 
@@ -419,11 +421,12 @@ Mọi lệnh chạy qua `smart-drive <lệnh>`, `python -m smart_drive <lệnh>`
 | `init` | `--profile <tên>`, `--root <đd>`, `--force`, `--json` | Khởi tạo ổ đĩa, tạo 6 nhóm thư mục, cài khiên bảo vệ và gieo chỉ mục FTS5. |
 | `status` | `--root <đd>`, `--json` | Kiểm tra điểm gắn ổ đĩa, hệ tệp nhận diện, cấu trúc hình học, khiên bảo vệ và phân vùng. |
 | `audit` | `--root <đd>`, `--html [tệp]`, `--json`, `--markdown`, `--export <tệp>` | Kiểm toán dung lượng và cluster slack theo kích thước cụm thật của ổ đĩa (4 KB NTFS, 512 KB exFAT…). `--html` xuất báo cáo treemap tự chứa chạy offline (mặc định `<root>/.smart_drive/reports/audit.html`). Hard link tính một lần; symlink/junction bỏ qua và đếm. |
+| `move` | `<cũ> <mới>`, `--apply`, `--dry-run`, `--root <đd>`, `--json` | Chuyển hoặc đổi tên một tệp hay thư mục và sửa lại mọi nơi đang nhớ đường dẫn của nó, như `organize` làm với nơi nó tự chọn. Mặc định chỉ xem trước, không ghi đè, và `undo` đưa về chỗ cũ. |
 | `bloat` | `[đd]`, `--root <đd>`, `--older-than <ngày>`, `--kind <ds>`, `--min-mb <n>`, `--clean`, `--apply`, `--json` | Quét phần phình build/cache dev (`rust-target`, `node-modules`, `composer-vendor`, `python-venv`, `web-build`, `toolchain-docs`) theo dung lượng cấp phát cụm thật và thu hồi an toàn bằng `--clean --apply`, đồng thời giữ nguyên binary release, cây git đang theo dõi, MCP server đã đăng ký và tiến trình đang chạy. |
 | `clean` | `--dry-run` *(mặc định)*, `--apply`, `--tier {1,2,3}`, `--only-tier {1,2,3}`, `--no-quarantine`, `--list-quarantine`, `--restore <batch\|latest>`, `--purge-quarantine`, `--older-than <ngày>` *(mặc định 30, `0` = mọi đợt)*, `--log`, `--json` | Dọn rác bắt buộc chạy thử kèm whitelist; bỏ qua gói đã cài, thư mục hệ thống đang dùng và mục git đang theo dõi, và báo cáo phần đã giữ lại. `--apply` xóa vĩnh viễn ngay rác Tier 1-2 (tái tạo được; hãy xem trước) và chỉ cách ly rác Tier 3 vào `<root>/.smart_drive/quarantine/<batch_id>/` (khôi phục qua `--restore`; `--no-quarantine` xóa luôn cả Tier 3). Dung lượng cấp phát tính theo cluster thật của ổ (512 KB nếu không đọc được; `--json` ghi `allocated_size` của từng mục và ghi rõ cluster ở `cluster_size` và `cluster_size_source`: `detected`, hoặc `assumed` khi dùng 512 KB). |
 | `search` | `<truy_vấn>`, `--ext <đuôi>`, `--size <cỡ>`, `--category <nhóm>`, `--kind <loại>`, `--limit <n>`, `--json` | Tìm kiếm siêu tốc (<10ms) bằng SQLite FTS5 kết hợp xếp hạng BM25. |
 | `organize` | `--dry-run`, `--apply`, `--clean`, `--json` | Tự phân loại file rời, định tuyến môn FPTU bằng `AcademicClassifier`, bảo vệ mục hệ thống (`protected_by_system`), giảm slack và cập nhật đường dẫn agent/IDE/shortcut; lưu đợt dời vào `.smart_drive/moves.jsonl`. |
-| `undo` | `--apply`, `--dry-run`, `--root <đd>`, `--json` | Hoàn tác đợt dời `organize`/`classify` gần nhất chưa được hoàn tác, bỏ qua mục (không ghi đè) khi chỗ cũ đã bị chiếm và relink agent/IDE/shortcut về đường dẫn gốc (mặc định dry-run). |
+| `undo` | `--apply`, `--dry-run`, `--root <đd>`, `--json` | Hoàn tác đợt dời `organize`/`classify`/`projects`/`stage`/`move` gần nhất chưa được hoàn tác, bỏ qua mục (không ghi đè) khi chỗ cũ đã bị chiếm và relink agent/IDE/shortcut về đường dẫn gốc (mặc định dry-run). |
 | `relink` | `[OLD NEW]`, `--find`, `--apply`, `--ask`, `--wait [PHÚT]`, `--root <đd>`, `--dry-run`, `--json` | Cập nhật đường dẫn dự án và MCP trong coding agent, VS Code/Cursor/Windsurf/Antigravity (`storage.json` & `state.vscdb`), JetBrains (`recentProjects.xml`), Obsidian (`obsidian.json`), shortcut `.lnk`, lịch sử Claude Code, git worktree và `.venv`. |
 | `paths` | `--broken`, `--fix`, `--dry-run`, `--root <đd>`, `--json` | Quét lịch sử IDE, cấu hình coding agent, vault Obsidian, shortcut `.lnk` và `PATH` tìm đường dẫn đứt; đoán nơi thư mục đã tới và sửa các khớp chắc chắn với `--fix`. |
 | `sentinel` | `--root <đd>`, `--auto-heal`, `--no-heal`, `--json` | Kiểm tra sức khỏe ổ cứng (hệ tệp nhận diện, cảnh báo dung lượng trống, trạng thái khiên chống phình cache exFAT, trạng thái git), phục hồi khiên bảo vệ thiếu (alias: `agent-check`). |

@@ -22,6 +22,7 @@ Provides subcommands:
 - doctor: Read-only, offline environment report for bug reports (--report prints Markdown to paste into an issue).
 - projects: Inspect and organize projects in 03_Development_Projects across lifecycle zones.
 - stage: Transition a project to a new lifecycle stage (active, incubator, mcp, hackathon, archive).
+- move: Move or rename one file or folder with everything that points at it (dry-run default, --apply).
 - bloat: Scan dev-artifact bloat (Cargo target, node_modules, vendor, .venv, web caches, toolchain docs) and reclaim safely.
 - shield: Audit and configure persistent NTFS build-cache redirection to prevent large-cluster exFAT bloat.
 """
@@ -61,6 +62,7 @@ from smart_drive.cli.cmd_init import cmd_init
 from smart_drive.cli.cmd_mcp import cmd_mcp
 from smart_drive.cli.cmd_mcp_config import cmd_mcp_config
 from smart_drive.cli.cmd_offload import cmd_offload
+from smart_drive.cli.cmd_move import cmd_move
 from smart_drive.cli.cmd_organize import cmd_organize
 from smart_drive.cli.cmd_path_check import cmd_path_check
 from smart_drive.cli.cmd_paths import cmd_paths
@@ -788,7 +790,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_stage.add_argument("--json", action="store_true", help="Output staging report in JSON format")
 
-    # 28. bloat
+    # 28. move
+    move_help = "Move or rename one file or folder; coding agents, IDEs, worktrees, venvs and the index follow (preview by default)"
+    p_move = subparsers.add_parser("move", help=move_help, description=move_help)
+    p_move.add_argument("old", help="The file or folder to move, from the current folder or else from the drive root")
+    p_move.add_argument("new", help="Its whole new path, name included")
+    p_move.add_argument("--root", help="Root directory of the SSD")
+    p_move.add_argument("--apply", action="store_true", help="Move it")
+    p_move.add_argument("--dry-run", action="store_true", help="Preview what would follow without moving anything (default)")
+    p_move.add_argument("--json", action="store_true", help="Output the result in JSON format")
+
+    # 29. bloat
     p_bloat = subparsers.add_parser(
         "bloat",
         help="Scan dev-artifact bloat (Cargo target, node_modules, vendor, .venv, web caches, toolchain docs) and reclaim safely",
@@ -817,7 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bloat.add_argument("--apply", action="store_true", help="With --clean: permanently delete reclaimable items")
     p_bloat.add_argument("--json", action="store_true", help="Output bloat report in JSON format")
 
-    # 29. shield
+    # 30. shield
     p_shield = subparsers.add_parser(
         "shield",
         help="Audit and configure persistent NTFS build-cache redirection to prevent large-cluster exFAT bloat",
@@ -874,6 +886,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "self_path_check": cmd_path_check,
         "projects": cmd_projects,
         "stage": cmd_stage,
+        "move": cmd_move,
         "bloat": cmd_bloat,
         "shield": cmd_shield,
     }
