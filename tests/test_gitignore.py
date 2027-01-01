@@ -526,8 +526,8 @@ class TestGitignoreGovernanceWorkflow(unittest.TestCase):
         res = apply_repo(str(self.repo), dry_run=False)
         self.assertTrue(res.applied)
         content = gi_path.read_text(encoding="utf-8")
-        self.assertTrue(content.startswith("my_rule/"))
-        self.assertIn(MANAGED_HEADER, content)
+        self.assertTrue(content.startswith(MANAGED_HEADER))
+        self.assertTrue(content.endswith("my_rule/\n"))
         self.assertTrue(os.stat(gi_path).st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN)
 
     def test_refuses_when_staged_changes_exist(self) -> None:
