@@ -3,21 +3,18 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import os
 import sys
 from typing import Any, Dict, List, Tuple
 
-from smart_drive.cli.cmd_organize import BUSY_APPS_UNKNOWN_NOTE, busy_apps_of, get_default_db_path
+from smart_drive.cli.cmd_organize import BUSY_APPS_UNKNOWN_NOTE, busy_apps_of, sync_index
 from smart_drive.cli.cmd_relink import print_relink
 from smart_drive.core.auto_zoner import _move
 from smart_drive.core.git_locks import watching_repositories
 from smart_drive.core.move_hint import inspect_refused_move
 from smart_drive.core.relink import after_moves, last_undoable_moves, record_moves, relink
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
-from smart_drive.indexer.db import DatabaseManager
-from smart_drive.indexer.manager import IndexManager
 
 
 def cmd_undo(args: argparse.Namespace) -> int:
@@ -166,19 +163,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
         except OSError as err:
             sys.stderr.write(f"  ! Could not journal the items left to undo: {err}\n")
 
-    db_path = os.path.abspath(get_default_db_path(root))
-    inc_res: Any = None
-    if executed_moves and os.path.exists(db_path):
-        try:
-            db = DatabaseManager(db_path)
-            try:
-                mgr = IndexManager(db, root)
-                inc = mgr.incremental_update()
-                inc_res = dataclasses.asdict(inc)
-            finally:
-                db.close()
-        except Exception:
-            pass
+    inc_res, index_error = sync_index(root, executed_moves, relinked) if executed_moves else (None, None)
 
     exit_code = 1 if errors else 0
 
@@ -200,6 +185,7 @@ def cmd_undo(args: argparse.Namespace) -> int:
             "fsmonitor_stopped": fsmonitor_stopped,
             "relink": relinked.to_dict() if relinked else None,
             "index_update": inc_res,
+            **({"index_error": index_error} if index_error else {}),
         }, indent=2, ensure_ascii=False))
         return exit_code
 

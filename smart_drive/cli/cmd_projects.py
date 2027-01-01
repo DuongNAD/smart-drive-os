@@ -11,7 +11,6 @@ Zero external dependencies (Python 3.9+ standard library only).
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import os
 import sys
@@ -20,7 +19,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from smart_drive.cli.cmd_organize import (
     BUSY_APPS_UNKNOWN_NOTE,
     busy_apps_of,
-    get_default_db_path,
+    sync_index,
 )
 from smart_drive.cli.cmd_relink import _wait_for_busy_agents, print_relink
 from smart_drive.core.auditor import format_bytes
@@ -36,8 +35,6 @@ from smart_drive.core.relink import after_moves, relink, RelinkReport
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 from smart_drive.core.system_refs import SystemRefIndex
 from smart_drive.core.workspace_sync import WorkspaceSynchronizer
-from smart_drive.indexer.db import DatabaseManager
-from smart_drive.indexer.manager import IndexManager
 
 WIP_LIMIT: int = 3
 
@@ -469,20 +466,7 @@ def cmd_projects(args: argparse.Namespace) -> int:
         relinked = after_moves(root, moved_moves, tool="projects")
         ws_sync_report = _sync_workspaces(root, moved_moves)
 
-    # Update SQLite search index if database exists
-    db_path = os.path.abspath(get_default_db_path(root))
-    inc_res = None
-    if os.path.exists(db_path):
-        try:
-            db = DatabaseManager(db_path)
-            try:
-                mgr = IndexManager(db, root)
-                inc = mgr.incremental_update()
-                inc_res = dataclasses.asdict(inc)
-            finally:
-                db.close()
-        except Exception:
-            pass
+    inc_res, index_error = sync_index(root, moved_moves, relinked, ws_sync_report) if moved_moves else (None, None)
 
     if as_json:
         payload = {
@@ -497,6 +481,7 @@ def cmd_projects(args: argparse.Namespace) -> int:
             "relink": relinked.to_dict() if relinked else None,
             "workspace_sync": ws_sync_report,
             "index_update": inc_res,
+            **({"index_error": index_error} if index_error else {}),
         }
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
@@ -612,24 +597,14 @@ def cmd_stage(args: argparse.Namespace) -> int:
 
         relinked: Optional[RelinkReport] = None
         ws_sync_report: Optional[Dict[str, Any]] = None
+        inc_res: Optional[Dict[str, Any]] = None
+        index_error: Optional[str] = None
         if paths_differ:
             os.makedirs(target_zone_dir, exist_ok=True)
             _move(old_path, new_path)
             relinked = after_moves(root, [(old_path, new_path)], tool="stage")
             ws_sync_report = _sync_workspaces(root, [(old_path, new_path)])
-
-            # Update search index if DB exists
-            db_path = os.path.abspath(get_default_db_path(root))
-            if os.path.exists(db_path):
-                try:
-                    db = DatabaseManager(db_path)
-                    try:
-                        mgr = IndexManager(db, root)
-                        mgr.incremental_update()
-                    finally:
-                        db.close()
-                except Exception:
-                    pass
+            inc_res, index_error = sync_index(root, [(old_path, new_path)], relinked, ws_sync_report)
 
         final_path = new_path if paths_differ else old_path
         if as_json:
@@ -644,6 +619,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
                 "moved": paths_differ,
                 "relink": relinked.to_dict() if relinked else None,
                 "workspace_sync": ws_sync_report,
+                "index_update": inc_res,
+                **({"index_error": index_error} if index_error else {}),
             }
             print(json.dumps(payload, indent=2, ensure_ascii=False))
             return 0
@@ -657,6 +634,8 @@ def cmd_stage(args: argparse.Namespace) -> int:
             print(f"  - Workspaces updated: {ws_sync_report['updated_count']}")
         if ws_sync_report and ws_sync_report.get("roadmap_kanban"):
             print("  - ROADMAP_KANBAN.md updated")
+        if inc_res:
+            print(f"  - Index updated: +{inc_res['added']} ~{inc_res['modified']} -{inc_res['deleted']}")
         if relinked and (relinked.changed or relinked.warnings or relinked.errors):
             print("Coding agents updated:")
             print_relink(relinked)

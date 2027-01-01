@@ -41,7 +41,7 @@ from smart_drive.core.junk_detector import JunkDetector, junk_type
 from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
 from smart_drive.core.relink import after_moves, relink
 from smart_drive.indexer.db import DatabaseManager
-from smart_drive.indexer.manager import IndexManager
+from smart_drive.indexer.manager import IndexManager, files_rewritten, sync_index_after_moves
 from smart_drive.core.root import DriveRootNotFound, find_drive_root
 from smart_drive.mcp.proxy import SmartDriveProxy
 from smart_drive.search.engine import SearchEngine
@@ -1446,6 +1446,9 @@ class SmartDriveMCPServer:
         apply_mode = self._parse_bool(args.get("apply"), default=False)
         clean_mode = self._parse_bool(args.get("clean"), default=False)
         subzone_projects = self._parse_bool(args.get("subzone_projects"), default=False)
+        # What did not work although the call as a whole did: an agent must not take silence for success
+        warnings: List[str] = []
+        cleaned: List[str] = []
         if clean_mode:
             try:
                 detector = JunkDetector(root, max_tier=JunkTier.TIER_1_SAFE, cluster_size=zoner.cluster_size)
@@ -1453,6 +1456,7 @@ class SmartDriveMCPServer:
                 guard = SecurityGuard(drive_root=root)
                 purge_engine = PurgeEngine(guard, dry_run=not apply_mode, cluster_size=zoner.cluster_size)
                 purge_engine.purge_batch(junk_items, dry_run=not apply_mode)
+                cleaned = [item.path for item in junk_items]
             except Exception as e:
                 logger.warning("Error running clean in auto_organize: %s", e)
 
@@ -1492,7 +1496,9 @@ class SmartDriveMCPServer:
         if apply_mode:
             created_shields = ensure_anti_indexing_markers(root)
             res = zoner.apply_plan(plan)
-            relinked = after_moves(root, [(m["src"], m["dest"]) for m in res["moved"]], "organize")
+            all_moves = [(m["src"], m["dest"]) for m in res["moved"]]
+            relinked = after_moves(root, all_moves, "organize")
+            touched = files_rewritten(root, relinked)
 
             subzone_res = None
             if subzone_projects:
@@ -1517,6 +1523,8 @@ class SmartDriveMCPServer:
                         dev_ws_sync = WorkspaceSynchronizer(root).sync_all(moved_dev)
                     except Exception:
                         dev_ws_sync = None
+                    all_moves.extend(moved_dev)
+                    touched.extend(files_rewritten(root, dev_relinked, dev_ws_sync))
 
                 subzone_res = {
                     "status": "applied",
@@ -1528,15 +1536,14 @@ class SmartDriveMCPServer:
                     "workspace_sync": dev_ws_sync,
                 }
 
-            db_path = self.get_db_path()
-            os.makedirs(os.path.dirname(db_path), exist_ok=True)
-            db = DatabaseManager(db_path)
-            try:
-                db.initialize_schema()
-                mgr = IndexManager(db, root)
-                inc_stats = mgr.incremental_update()
-            finally:
-                db.close()
+            index_sync, index_error = sync_index_after_moves(
+                root, all_moves, touched=touched, removed=cleaned, create=True
+            )
+            if index_error:
+                warnings.append(
+                    f"The search index still lists the old places ({index_error}). Everything that was moved stays "
+                    "moved; call ssd_update_index."
+                )
 
             applied_dict: Dict[str, Any] = {
                 "status": "applied",
@@ -1546,8 +1553,10 @@ class SmartDriveMCPServer:
                 "protected_by_system": zoner.protected_by_system,
                 "relink": relinked.to_dict() if relinked else None,
                 "shields_created": created_shields,
-                "index_sync": dataclasses.asdict(inc_stats),
+                "index_sync": index_sync,
             }
+            if warnings:
+                applied_dict["warnings"] = warnings
             if subzone_projects and subzone_res is not None:
                 applied_dict["subzone_projects"] = subzone_res
             return applied_dict

@@ -13,8 +13,8 @@ from __future__ import annotations
 import logging
 import os
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from dataclasses import asdict, dataclass
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 from smart_drive.core.config import (
     APPLE_DOUBLE_PREFIX,
@@ -23,6 +23,7 @@ from smart_drive.core.config import (
     is_apple_double,
 )
 from smart_drive.core.exfat_compat import normalize_rel_path
+from smart_drive.core.sentinel import get_default_db_path
 from smart_drive.indexer.db import DatabaseManager
 from smart_drive.indexer.learning import is_learning_file, parse_learning_file
 
@@ -374,6 +375,71 @@ class IndexManager:
             elapsed_seconds=elapsed,
         )
 
+    def _forget(self, rel_path: str) -> int:
+        """Takes one file, or a folder and everything below it, out of the index. Returns how many files left it.
+
+        The caller commits.
+        """
+        cur = self.db.get_connection().cursor()
+        cur.execute("SELECT id FROM files WHERE path = ? OR path GLOB ?;", (rel_path, _glob_under(rel_path)))
+        ids = [(row[0],) for row in cur.fetchall()]
+        if ids:
+            cur.executemany("DELETE FROM files WHERE id = ?;", ids)
+            cur.executemany("DELETE FROM doc_chunks WHERE file_id = ?;", ids)
+        return len(ids)
+
+    def update_after_moves(
+        self,
+        moves: Sequence[Tuple[str, str]],
+        touched: Iterable[str] = (),
+        removed: Iterable[str] = (),
+    ) -> IncrementalStats:
+        """Brings the index up to date after files and folders moved, without walking the rest of the drive.
+
+        Only both ends of each (old, new) pair, the files the move rewrote (`touched`) and the junk deleted with it
+        (`removed`) are looked at, so moving one project costs that project and not the whole drive. What is on the
+        disk decides, so the order of the moves does not matter and an old place that something else took over keeps
+        its rows. An index with no rows gets a full run: a few moved folders in an otherwise empty index would pass
+        for the whole drive.
+        """
+        con = self.db.get_connection()
+        cur = con.cursor()
+        cur.execute("SELECT 1 FROM files LIMIT 1;")
+        if cur.fetchone() is None:
+            return self.incremental_update()
+
+        t0 = time.perf_counter()
+        added = modified = deleted = unchanged = 0
+        scopes: List[str] = []
+        for src, dest in moves:
+            # Renaming only the case ("lab" -> "Lab") leaves both names valid where case is ignored: scanning the old
+            # one would index every file twice
+            if os.path.exists(src) and os.path.exists(dest) and os.path.samefile(src, dest):
+                if self._normalize_rel_path(src) != self._normalize_rel_path(dest):
+                    deleted += self._forget(self._normalize_rel_path(src))
+            else:
+                scopes.append(src)
+            scopes.append(dest)
+        scopes.extend(touched)
+        for path in removed:
+            if not os.path.lexists(path):
+                deleted += self._forget(self._normalize_rel_path(path))
+        con.commit()
+
+        for scope in dict.fromkeys(os.path.abspath(path) for path in scopes):
+            stats = self.incremental_update(directory=scope)
+            added += stats.added
+            modified += stats.modified
+            deleted += stats.deleted
+            unchanged += stats.unchanged
+        return IncrementalStats(
+            added=added,
+            modified=modified,
+            deleted=deleted,
+            unchanged=unchanged,
+            elapsed_seconds=time.perf_counter() - t0,
+        )
+
     def get_stats(self) -> Dict[str, Any]:
         """Returns summary statistics of the indexed database."""
         con = self.db.get_connection()
@@ -395,8 +461,56 @@ class IndexManager:
         }
 
 
+def files_rewritten(root: str, relinked: Any, workspace_sync: Optional[Dict[str, Any]] = None) -> List[str]:
+    """The files on the drive that relinking and the workspace sync changed for a move, backups included.
+
+    `relinked` is the RelinkReport of the move, or None; most files it names are in the home folder, and not listed.
+    """
+    written = [str(entry["file"]) for entry in getattr(relinked, "updated", None) or []]
+    written.extend((workspace_sync or {}).get("written_files", []))
+    prefix = os.path.normcase(os.path.abspath(root)).rstrip(os.sep) + os.sep
+    return [path for path in dict.fromkeys(written) if os.path.normcase(os.path.abspath(path)).startswith(prefix)]
+
+
+def sync_index_after_moves(
+    root: str,
+    moves: Sequence[Tuple[str, str]],
+    touched: Iterable[str] = (),
+    removed: Iterable[str] = (),
+    create: bool = False,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Updates the drive's search index after a batch of moves (see `update_after_moves`). Never raises.
+
+    The folders have already moved, so a failure here must not look like a failed move: it is returned as text.
+
+    Args:
+        create: build the index when the drive has none; otherwise a drive without one is left without.
+
+    Returns:
+        (stats, error): the counts of the update, or None with the reason when it failed. Both are None when the drive
+        has no index.
+    """
+    db_path = os.path.abspath(get_default_db_path(root))
+    if not create and not os.path.exists(db_path):
+        return None, None
+    try:
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        db = DatabaseManager(db_path)
+        try:
+            if create:
+                db.initialize_schema()
+            return asdict(IndexManager(db, root).update_after_moves(moves, touched, removed)), None
+        finally:
+            db.close()
+    except Exception as err:
+        logger.warning("The search index was not updated after a move: %s", err)
+        return None, f"{type(err).__name__}: {err}"
+
+
 __all__ = [
     "IndexStats",
     "IncrementalStats",
     "IndexManager",
+    "files_rewritten",
+    "sync_index_after_moves",
 ]

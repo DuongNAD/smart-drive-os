@@ -7,8 +7,14 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `stage` / `projects --organize` / `undo` / `organize` / `ssd_auto_organize`: the search index is updated for what moved, was rewritten or was cleaned, and no longer for the whole drive. On an SSD with 398,000 files that walk took 67 s after each `stage`, more than the 60 s Codex gives a tool call. Changes made elsewhere on the drive are picked up by `update` / `ssd_update_index`, as before. `tests/test_indexer.py`, `tests/test_workspace_sync.py`.
+- `stage --json` reports `index_update`; `stage` prints it, as `projects --organize` does.
+
 ### Fixed
 
+- `stage` / `projects --organize` / `undo` / `organize`: an index that could not be updated after a move is a warning on stderr and `index_error` in `--json`. It failed in silence, and `search` went on listing the old places. `tests/test_workspace_sync.py`.
 - `stage` / `projects --organize` / `ssd_auto_organize`: the `._*.code-workspace` file macOS writes beside a workspace on an exFAT drive no longer stops the path update. It was read as a workspace, is not UTF-8, and from the second move on neither the `.code-workspace` files nor `ROADMAP_KANBAN.md` were updated. A workspace file or a roadmap that cannot be read is now skipped alone and listed in `workspace_sync.errors`. `tests/test_workspace_sync.py`.
 - `stage` / `projects --organize`: a warning on stderr names each file that was not updated, or says that the whole step failed; it failed in silence before. `tests/test_workspace_sync.py`.
 - Tests: the suite passes on macOS in any order. `tests/test_fsinfo.py` still expected `health` to know nothing about TRIM there, and in `tests/test_macos_exfat_drive.py` the test that ejects the drive shared it with the others; it now has a disk image of its own, and the `sentinel` test runs `init` itself.

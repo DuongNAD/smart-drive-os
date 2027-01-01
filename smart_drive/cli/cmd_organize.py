@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import os
 import sys
-from typing import List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from smart_drive.cli.cmd_relink import print_relink
 from smart_drive.core.auto_zoner import AutoZoner
@@ -18,8 +17,7 @@ from smart_drive.core.purge_engine import PurgeEngine, SecurityGuard
 from smart_drive.core.relink import RelinkReport, after_moves, relink
 import smart_drive.core.relink as relink_core
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
-from smart_drive.indexer.db import DatabaseManager
-from smart_drive.indexer.manager import IndexManager
+from smart_drive.indexer.manager import files_rewritten, sync_index_after_moves
 
 BUSY_APPS_UNKNOWN_NOTE = (
     "  ! Could not read the list of running programs, so open coding agents and IDEs cannot be detected: "
@@ -27,15 +25,26 @@ BUSY_APPS_UNKNOWN_NOTE = (
 )
 
 
-def get_default_db_path(root: str) -> str:
-    """Default location for the SQLite search database."""
-    new_path = os.path.join(root, ".smart_drive", "index.db")
-    if os.path.exists(new_path):
-        return new_path
-    legacy_path = os.path.join(root, ".smart_drive_manager", "index.db")
-    if os.path.exists(legacy_path):
-        return legacy_path
-    return new_path
+def sync_index(
+    root: str,
+    moves: Sequence[Tuple[str, str]],
+    relinked: Optional[RelinkReport],
+    workspace_sync: Optional[Dict[str, Any]] = None,
+    removed: Iterable[str] = (),
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Updates the search index for what just moved, and says on stderr when it could not.
+
+    Returns what `sync_index_after_moves` does: (stats, error).
+    """
+    stats, error = sync_index_after_moves(
+        root, moves, touched=files_rewritten(root, relinked, workspace_sync), removed=removed
+    )
+    if error:
+        sys.stderr.write(
+            "Warning: the search index was not updated and may still list the old places "
+            f"({error}); run `smart-drive update`\n"
+        )
+    return stats, error
 
 
 def _move_key(src: str, dest: str) -> tuple:
@@ -69,6 +78,7 @@ def cmd_organize(args: argparse.Namespace) -> int:
 
     # 2. Safe Tier 1 Clean only if explicitly requested (--clean)
     clean_summary = None
+    cleaned: List[str] = []
     if getattr(args, "clean", False):
         # reclaimed_slack_bytes is worked out at the cluster size this command's plan reports (`cluster_size`)
         detector = JunkDetector(root, max_tier=JunkTier.TIER_1_SAFE, cluster_size=zoner.cluster_size)
@@ -78,6 +88,7 @@ def cmd_organize(args: argparse.Namespace) -> int:
             engine = PurgeEngine(guard, cluster_size=zoner.cluster_size)
             dry_run = not apply_mode
             res = engine.purge_batch(junk_list, dry_run=dry_run)
+            cleaned = [item.path for item in junk_list]
             clean_summary = {
                 "dry_run": dry_run,
                 "purged_count": res.total_succeeded,
@@ -98,20 +109,7 @@ def cmd_organize(args: argparse.Namespace) -> int:
         apply_res = zoner.apply_plan(plan)
         moves = [(m["src"], m["dest"]) for m in apply_res["moved"]]
         relinked = after_moves(root, moves, "organize")
-        # Update search index if DB exists
-        db_path = os.path.abspath(get_default_db_path(root))
-        inc_res = None
-        if os.path.exists(db_path):
-            try:
-                db = DatabaseManager(db_path)
-                try:
-                    mgr = IndexManager(db, root)
-                    inc = mgr.incremental_update()
-                    inc_res = dataclasses.asdict(inc)
-                finally:
-                    db.close()
-            except Exception:
-                pass
+        inc_res, index_error = sync_index(root, moves, relinked, removed=cleaned)
 
         busy_apps, busy_apps_unknown = busy_apps_of(relinked)
         if getattr(args, "json", False):
@@ -126,6 +124,7 @@ def cmd_organize(args: argparse.Namespace) -> int:
                 "busy_apps_unknown": busy_apps_unknown,
                 "relink": relinked.to_dict() if relinked else None,
                 "index_update": inc_res,
+                **({"index_error": index_error} if index_error else {}),
                 "anti_indexing_shields": shields,
             }, indent=2, ensure_ascii=False))
             return 0

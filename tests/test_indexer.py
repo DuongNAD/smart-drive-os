@@ -7,6 +7,7 @@ Tests Tiers 1, 2, 3:
 - Automated synchronization triggers (AFTER INSERT, UPDATE, DELETE).
 - High-throughput batch ingestion of mock directory tree (full_index).
 - O(1) scoped incremental change detection (additions, modifications, deletions).
+- The update after a move, which reads only the folders that moved.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from typing import Set, Tuple
+from unittest.mock import patch
 
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 try:
     from smart_drive.indexer.db import DatabaseManager, SCHEMA_SQL
-    from smart_drive.indexer.manager import IndexManager, IndexStats, IncrementalStats
+    from smart_drive.indexer.manager import IndexManager, IndexStats, IncrementalStats, sync_index_after_moves
 except ImportError:
     sys.path.insert(0, r"D:\teamwork_projects\smart_drive_manager")
     from indexer.db import DatabaseManager, SCHEMA_SQL
@@ -168,6 +171,118 @@ class TestIndexManagerBatchAndIncremental(SmartDriveTestCase):
 
             sync4 = manager.incremental_update()
             self.assertEqual(sync4.deleted, 1)
+
+
+class TestIndexAfterMoves(SmartDriveTestCase):
+    """After a move only the folders that moved are read again, and the index says what a full run would say."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = self.test_dir / "drive"
+        for rel in (
+            "03_Development_Projects/app/main.py",
+            "03_Development_Projects/app/src/util.py",
+            "03_Development_Projects/app [old]/keep.py",
+            "03_Development_Projects/application/other.py",
+            "05_Dev_Toolbox/tool.sh",
+        ):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"# {rel}\n", encoding="utf-8")
+        self.db_file = self.root / ".smart_drive" / "index.db"
+        self.db_file.parent.mkdir()
+        self.dev = self.root / "03_Development_Projects"
+
+    def build(self) -> None:
+        with DatabaseManager(str(self.db_file)) as db:
+            db.initialize_schema()
+            IndexManager(db, str(self.root)).full_index()
+
+    def paths(self) -> Set[str]:
+        with DatabaseManager(str(self.db_file)) as db:
+            rows = db.get_connection().execute("SELECT path FROM files;").fetchall()
+        return {row[0] for row in rows if not row[0].startswith(".smart_drive/")}
+
+    def on_disk(self) -> Set[str]:
+        found = (p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p.is_file())
+        return {rel for rel in found if not rel.startswith(".smart_drive/")}
+
+    def move(self, old: Path, new: Path) -> Tuple[str, str]:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(old, new)
+        return str(old), str(new)
+
+    def test_only_the_moved_folder_is_read_again(self) -> None:
+        self.build()
+        moves = [self.move(self.dev / "app", self.dev / "01_Active_Focus" / "app")]
+
+        with patch.object(IndexManager, "_scan_disk_files", autospec=True, side_effect=IndexManager._scan_disk_files) as scan:
+            stats, error = sync_index_after_moves(str(self.root), moves)
+
+        self.assertIsNone(error)
+        self.assertEqual([call.args[1] for call in scan.call_args_list], [moves[0][1]])
+        self.assertEqual((stats["added"], stats["deleted"]), (2, 2))
+        self.assertEqual(self.paths(), self.on_disk())
+
+    def test_any_order_of_moves_ends_like_the_disk(self) -> None:
+        """A chain: 'app' leaves, 'application' takes its name, and a file moves on its own."""
+        self.build()
+        moves = [
+            self.move(self.dev / "app", self.root / "06_Archives_Storage" / "app"),
+            self.move(self.dev / "application", self.dev / "app"),
+            self.move(self.root / "05_Dev_Toolbox" / "tool.sh", self.root / "06_Archives_Storage" / "tool.sh"),
+        ]
+        for order in (moves, moves[::-1]):
+            with self.subTest(first=order[0][0]):
+                self.build()
+                _, error = sync_index_after_moves(str(self.root), order)
+                self.assertIsNone(error)
+                self.assertEqual(self.paths(), self.on_disk())
+
+    def test_renaming_only_the_case_lists_each_file_once(self) -> None:
+        self.build()
+        _, error = sync_index_after_moves(str(self.root), [self.move(self.dev / "app", self.dev / "App")])
+        self.assertIsNone(error)
+        self.assertEqual(self.paths(), self.on_disk())
+
+    def test_rewritten_and_removed_files_are_followed(self) -> None:
+        self.build()
+        moves = [self.move(self.dev / "app", self.dev / "02_Wave_Incubator" / "app")]
+        workspace = self.dev / "Team.code-workspace"
+        workspace.write_text("{}", encoding="utf-8")
+        junk = self.root / "05_Dev_Toolbox" / "tool.sh"
+        junk.unlink()
+
+        stats, error = sync_index_after_moves(
+            str(self.root), moves, touched=[str(workspace)], removed=[str(junk), str(self.dev / "application")]
+        )
+        self.assertIsNone(error)
+        self.assertEqual(stats["deleted"], 3)  # the two files of app at the old place and the junk
+        self.assertEqual(self.paths(), self.on_disk())  # 'application' is still there, so it stays listed
+
+    def test_an_empty_index_gets_the_whole_drive(self) -> None:
+        with DatabaseManager(str(self.db_file)) as db:
+            db.initialize_schema()
+        _, error = sync_index_after_moves(str(self.root), [self.move(self.dev / "app", self.dev / "zone" / "app")])
+        self.assertIsNone(error)
+        self.assertEqual(self.paths(), self.on_disk())
+
+    def test_a_drive_without_an_index_is_left_without_one(self) -> None:
+        moves = [self.move(self.dev / "app", self.dev / "zone" / "app")]
+        self.assertEqual(sync_index_after_moves(str(self.root), moves), (None, None))
+        self.assertFalse(self.db_file.exists())
+
+        stats, error = sync_index_after_moves(str(self.root), moves, create=True)
+        self.assertIsNone(error)
+        self.assertEqual(stats["added"], len(self.on_disk()))
+
+    def test_a_failure_is_returned_not_raised(self) -> None:
+        self.build()
+        moves = [self.move(self.dev / "app", self.dev / "zone" / "app")]
+        with patch.object(IndexManager, "update_after_moves", side_effect=sqlite3.OperationalError("database is locked")):
+            stats, error = sync_index_after_moves(str(self.root), moves)
+        self.assertIsNone(stats)
+        self.assertEqual(error, "OperationalError: database is locked")
 
 
 if __name__ == "__main__":

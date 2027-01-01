@@ -35,6 +35,8 @@ from smart_drive.core.health import (
 )
 from smart_drive.core.system_refs import RegistryReader, SystemRefIndex
 from smart_drive.core.workspace_sync import WorkspaceSynchronizer
+from smart_drive.indexer.db import DatabaseManager
+from smart_drive.indexer.manager import IndexManager
 from smart_drive.mcp.server import SmartDriveMCPServer
 import smart_drive.core.relink as relink_module
 from tests.helpers import SmartDriveTestCase
@@ -486,6 +488,49 @@ class TestCliIntegrationWorkspaceSync(SmartDriveTestCase):
                     if extra:
                         self.assertIsNone(json.loads(out)["workspace_sync"])
 
+    def test_stage_and_organize_warn_when_the_index_fails(self) -> None:
+        """The folder moved but the index still lists the old place: the command succeeds and says so."""
+        ret, _, err = self._run_cli("index")
+        self.assertEqual(ret, 0, err)
+        commands = {
+            "stage_app": ("stage", "stage_app", "incubator", "--apply", "--json"),
+            "organize_app": ("projects", "--organize", "--apply", "--json"),
+        }
+        for project, args in commands.items():
+            with self.subTest(command=args[0]):
+                self._seed_git_repo(self.dev_dir / project)
+                with patch.object(IndexManager, "update_after_moves", side_effect=RuntimeError("database is locked")):
+                    ret, out, err = self._run_cli(*args)
+                self.assertEqual(ret, 0)
+                self.assertFalse((self.dev_dir / project).exists())
+                self.assertIn("database is locked", err)
+                self.assertIn("smart-drive update", err)
+                self.assertIsNone(json.loads(out)["index_update"])
+                self.assertIn("database is locked", json.loads(out)["index_error"])
+
+    def test_stage_updates_the_index_for_what_it_changed(self) -> None:
+        """The index follows the project and the workspace file that was rewritten, and nothing else is read."""
+        self._seed_git_repo(self.dev_dir / "app")
+        workspace = self.dev_dir / "Team.code-workspace"
+        workspace.write_text(json.dumps({"folders": [{"path": "app"}]}), encoding="utf-8")
+        elsewhere = self.drive_root / "05_Dev_Toolbox"
+        elsewhere.mkdir()
+        self.assertEqual(self._run_cli("index")[0], 0)
+        (elsewhere / "new.py").write_text("# made after the index\n", encoding="utf-8")
+
+        ret, out, err = self._run_cli("stage", "app", "incubator", "--apply", "--json")
+        self.assertEqual(ret, 0, err)
+        self.assertNotIn("index_error", json.loads(out))
+        self.assertGreater(json.loads(out)["index_update"]["added"], 0)
+
+        with DatabaseManager(str(self.drive_root / ".smart_drive" / "index.db")) as db:
+            rows = dict(db.get_connection().execute("SELECT path, size FROM files;").fetchall())
+        zone = "03_Development_Projects/02_Wave_Incubator/app"
+        self.assertIn(f"{zone}/main.py", rows)
+        self.assertNotIn("03_Development_Projects/app/main.py", rows)
+        self.assertEqual(rows["03_Development_Projects/Team.code-workspace"], workspace.stat().st_size)
+        self.assertNotIn("05_Dev_Toolbox/new.py", rows)
+
     def test_stage_and_organize_name_the_files_they_skipped(self) -> None:
         """A workspace file that cannot be read is named in a warning; --json keeps stdout pure JSON and lists it."""
         bad = self.dev_dir / "Bad.code-workspace"
@@ -673,6 +718,7 @@ class TestMcpAutoOrganizeSubzoneProjects(SmartDriveTestCase):
         # Confirm workspace updated
         ws_data = json.loads(ws_file.read_text(encoding="utf-8"))
         self.assertEqual(ws_data["folders"][0]["path"], "04_Hackathons_Pitch/hackathon_solver")
+        self.assertNotIn("warnings", res)
 
 
 if __name__ == "__main__":

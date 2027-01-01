@@ -69,6 +69,7 @@ class WorkspaceSynchronizer:
 
     def __init__(self, root: str) -> None:
         self.errors: List[Dict[str, str]] = []
+        self.written: List[str] = []  # every file written, backups included
         self.root = os.path.abspath(root)
         base = os.path.basename(os.path.normpath(self.root))
         if base == "03_Development_Projects":
@@ -239,6 +240,7 @@ class WorkspaceSynchronizer:
                 try:
                     with open(backup_path, "w", encoding="utf-8") as f_bak:
                         f_bak.write(orig_content)
+                    self.written.append(backup_path)
                 except OSError:
                     pass
 
@@ -253,6 +255,7 @@ class WorkspaceSynchronizer:
                     with open(ws_path, "w", encoding="utf-8", newline="") as f_out:
                         f_out.write(dumped)
                     updated_workspaces.append(ws_path)
+                    self.written.append(ws_path)
                 except OSError as err:
                     self._not_updated(ws_path, err)
 
@@ -350,12 +353,14 @@ class WorkspaceSynchronizer:
             try:
                 with open(backup_path, "w", encoding="utf-8") as f_bak:
                     f_bak.write(original_text)
+                self.written.append(backup_path)
             except OSError:
                 pass
 
             try:
                 with open(kanban_path, "w", encoding="utf-8") as f_out:
                     f_out.write(content)
+                self.written.append(kanban_path)
                 return True
             except OSError as err:
                 self._not_updated(kanban_path, err)
@@ -366,9 +371,11 @@ class WorkspaceSynchronizer:
     def sync_all(self, moves: List[Tuple[str, str]]) -> Dict[str, Any]:
         """Runs both sync_workspaces and sync_roadmap_kanban for the given moves.
 
-        `errors` in the result lists the files that could not be updated.
+        `errors` in the result lists the files that could not be updated, `written_files` every file written, backups
+        included.
         """
         self.errors = []
+        self.written = []
         ws_res = self.sync_workspaces(moves)
         kanban_res = self.sync_roadmap_kanban(moves)
         return {
@@ -378,6 +385,7 @@ class WorkspaceSynchronizer:
             "updated_count": ws_res.get("updated_count", 0),
             "kanban_updated": kanban_res,
             "errors": self.errors,
+            "written_files": self.written,
         }
 
 
