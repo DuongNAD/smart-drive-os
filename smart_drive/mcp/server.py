@@ -1459,6 +1459,7 @@ class SmartDriveMCPServer:
                 cleaned = [item.path for item in junk_items]
             except Exception as e:
                 logger.warning("Error running clean in auto_organize: %s", e)
+                warnings.append(f"The junk was not cleaned, or only in part ({type(e).__name__}: {e}); run ssd_clean.")
 
         # Optional project sub-zoning in 03_Development_Projects
         dev_planned_moves: List[Tuple[str, str, Any]] = []
@@ -1492,6 +1493,10 @@ class SmartDriveMCPServer:
                         dev_planned_moves.append((r.project_path, dest_path, r))
             except Exception as exc:
                 logger.warning("Error planning project sub-zoning: %s", exc)
+                warnings.append(
+                    f"The projects in 03_Development_Projects could not be sorted into zones ({type(exc).__name__}: "
+                    f"{exc}); this answer does not cover all of them."
+                )
 
         if apply_mode:
             created_shields = ensure_anti_indexing_markers(root)
@@ -1521,8 +1526,16 @@ class SmartDriveMCPServer:
                     dev_relinked = after_moves(root, moved_dev, tool="projects")
                     try:
                         dev_ws_sync = WorkspaceSynchronizer(root).sync_all(moved_dev)
-                    except Exception:
-                        dev_ws_sync = None
+                        for item in dev_ws_sync["errors"]:
+                            warnings.append(
+                                f"{item['path']} was not updated and may still hold the old paths ({item['error']})."
+                            )
+                    except Exception as err:
+                        logger.warning("Workspace files not updated after a move: %s", err)
+                        warnings.append(
+                            "The projects moved, but the .code-workspace files and ROADMAP_KANBAN.md may still hold "
+                            f"the old paths ({type(err).__name__}: {err}). Check them; do not move the projects again."
+                        )
                     all_moves.extend(moved_dev)
                     touched.extend(files_rewritten(root, dev_relinked, dev_ws_sync))
 
@@ -1571,6 +1584,8 @@ class SmartDriveMCPServer:
             "protected_by_system": zoner.protected_by_system,
             "relink_preview": preview.to_dict() if preview else None,
         }
+        if warnings:
+            dry_dict["warnings"] = warnings
         if subzone_projects:
             dev_move_pairs = [(src, dest) for src, dest, _ in dev_planned_moves]
             dev_preview = relink(dev_move_pairs, root=root, dry_run=True) if dev_move_pairs else None

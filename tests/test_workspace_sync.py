@@ -720,6 +720,41 @@ class TestMcpAutoOrganizeSubzoneProjects(SmartDriveTestCase):
         self.assertEqual(ws_data["folders"][0]["path"], "04_Hackathons_Pitch/hackathon_solver")
         self.assertNotIn("warnings", res)
 
+    def test_mcp_auto_organize_says_which_step_failed(self) -> None:
+        """A step that fails after the move is in `warnings`: the answer stays 'applied', but not silently."""
+        steps = {
+            "the .code-workspace files": (WorkspaceSynchronizer, "sync_all"),
+            "call ssd_update_index": (IndexManager, "update_after_moves"),
+        }
+        for number, (expected, (owner, method)) in enumerate(steps.items()):
+            with self.subTest(step=method):
+                project = self._seed_project(f"hackathon_{number}")
+                with patch.object(owner, method, side_effect=RuntimeError("disk went away")):
+                    res = self.server.dispatch_tool("ssd_auto_organize", {"apply": True, "subzone_projects": True})
+                self.assertEqual(res["status"], "applied")
+                self.assertEqual(res["subzone_projects"]["moved_count"], 1)
+                self.assertFalse(project.exists())
+                self.assertEqual(len(res["warnings"]), 1, res["warnings"])
+                self.assertIn(expected, res["warnings"][0])
+                self.assertIn("disk went away", res["warnings"][0])
+
+    def test_mcp_auto_organize_names_the_files_it_skipped(self) -> None:
+        self._seed_project("hackathon_solver")
+        bad = self.dev_dir / "Bad.code-workspace"
+        bad.write_bytes(b'{"folders": [{"path": "caf\xe9"}]}')
+        res = self.server.dispatch_tool("ssd_auto_organize", {"apply": True, "subzone_projects": True})
+        self.assertEqual(len(res["warnings"]), 1, res["warnings"])
+        self.assertIn(str(bad), res["warnings"][0])
+
+    def test_mcp_auto_organize_says_when_the_plan_is_not_complete(self) -> None:
+        """A dry run that could not look at the projects must not read as 'nothing to do'."""
+        with patch(
+            "smart_drive.core.project_classifier.ProjectClassifier.scan_all_projects", side_effect=OSError("I/O error")
+        ):
+            res = self.server.dispatch_tool("ssd_auto_organize", {"apply": False, "subzone_projects": True})
+        self.assertEqual(res["status"], "dry_run")
+        self.assertIn("I/O error", res["warnings"][0])
+
 
 if __name__ == "__main__":
     unittest.main()
