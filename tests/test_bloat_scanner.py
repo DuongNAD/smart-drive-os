@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from smart_drive.cli.main import main as cli_main
+from smart_drive.core import bloat_scanner
 from smart_drive.core.bloat_scanner import BloatScanner, purge_bloat
 from smart_drive.core.system_refs import SystemRefIndex
 
@@ -335,6 +337,89 @@ class TestBloatInUse(unittest.TestCase):
             with self.subTest(path=wrong), contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(cli_main(["bloat", wrong, "--root", str(self.root)]), 2)
                 self.assertTrue(err.getvalue().strip())
+
+
+class TestBloatPrintedCommand(unittest.TestCase):
+    """The command a preview prints is copied as it stands, so it may touch only what that preview listed."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="sd bloat hint ")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        for target in (
+            patch.object(SystemRefIndex, "collect", return_value=SystemRefIndex([])),
+            patch.object(bloat_scanner, "collect_registered_mcp_paths", return_value=set()),
+            patch.object(bloat_scanner, "running_executable_paths", return_value=set()),
+            patch.dict(os.environ, {"SMART_DRIVE_ROOT": str(self.root)}),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+        for app in ("old work/a", "other/b"):
+            self._tree(f"{app}/target", "Cargo.toml", b"Signature: 8a477f597d28d172789f06886806bc55\n# Created by cargo.\n")
+            self._tree(f"{app}/node_modules", "package.json")
+
+    def _tree(self, rel: str, manifest: str, tag: bytes = b"", size: int = 50) -> None:
+        tree = self.root / rel
+        (tree / "debug").mkdir(parents=True)
+        (tree / "debug" / "file.bin").write_bytes(b"x" * size)
+        if tag:
+            (tree / "CACHEDIR.TAG").write_bytes(tag)
+        (tree.parent / manifest).write_bytes(b"{}")
+
+    def _trees(self) -> set:
+        return {p.relative_to(self.root).as_posix() for name in ("target", "node_modules") for p in self.root.rglob(name)}
+
+    def _run(self, *args: str) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli_main(["bloat", *args]), 0)
+        return out.getvalue()
+
+    def _printed(self, text: str) -> list:
+        """The arguments of the one command in the output that stands on a line of its own."""
+        lines = [line.strip() for line in text.splitlines() if line.strip().startswith("smart-drive bloat")]
+        self.assertEqual(len(lines), 1, text)
+        return shlex.split(lines[0])[2:]
+
+    def test_the_delete_command_deletes_what_the_preview_listed(self) -> None:
+        everything = self._trees()
+        text = self._run("old work", "--root", str(self.root), "--kind", "rust-target", "--clean")
+        self.assertEqual(self._trees(), everything)
+        self.assertIn("Would remove 1 reclaimable item(s)", text)
+        command = self._printed(text)
+        self.assertIn("--apply", command)
+        self._run(*command)
+        self.assertEqual(everything - self._trees(), {"old work/a/target"})
+
+    def test_every_filter_is_in_the_command(self) -> None:
+        self._tree("old work/big/node_modules", "package.json", size=3 * 1024 * 1024)
+        text = self._run("old work", "--root", str(self.root), "--min-mb", "2.5", "--older-than", "0", "--clean")
+        command = self._printed(text)
+        self.assertEqual(
+            command,
+            [str(self.root / "old work"), "--root", str(self.root), "--min-mb", "2.5", "--older-than", "0",
+             "--clean", "--apply"],
+        )
+
+    def test_a_scan_points_at_a_preview_of_the_same_scope(self) -> None:
+        command = self._printed(self._run("other", "--root", str(self.root), "--kind", "node-modules"))
+        self.assertEqual(
+            command, [str(self.root / "other"), "--root", str(self.root), "--kind", "node-modules", "--clean"]
+        )
+
+    def test_nothing_to_delete_prints_no_delete_command(self) -> None:
+        text = self._run("--root", str(self.root), "--kind", "python-venv", "--clean")
+        self.assertNotIn("--apply", text)
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell reads $name inside double quotes")
+    def test_a_folder_name_the_shell_would_expand_stays_one_folder(self) -> None:
+        self._tree("$old/c/node_modules", "package.json")
+        text = self._run("$old", "--root", str(self.root), "--clean")
+        line = next(line.strip() for line in text.splitlines() if line.strip().startswith("smart-drive bloat"))
+        shell = subprocess.run(
+            ["/bin/sh", "-c", line.replace("smart-drive bloat", "printf '%s\\n'", 1)],
+            capture_output=True, text=True, check=True, env={},
+        )
+        self.assertEqual(shell.stdout.splitlines()[0], str(self.root / "$old"))
 
 
 if __name__ == "__main__":

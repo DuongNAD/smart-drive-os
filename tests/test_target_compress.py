@@ -264,6 +264,17 @@ class TestCompressCommand(_RustDrive):
             self.assertEqual([item["rel_path"].split("/")[1] for item in plan["items"]], ["old"])
             self.assertEqual(json.loads(self.cli("--json", "--older-than", "0")[1])["planned_count"], 2)
 
+    def test_the_printed_command_keeps_the_scope(self) -> None:
+        self.crate("old", days=30)
+        folder = self.drive / "03_Development_Projects"
+        with patch.object(target_compress, "unsupported_reason", return_value=None), \
+                patch("smart_drive.cli.cmd_bloat.unsupported_reason", return_value=None):
+            out = self.cli(str(folder), "--older-than", "3")[1]
+        command = next(line.strip() for line in out.splitlines() if line.strip().startswith("smart-drive bloat"))
+        self.assertEqual(
+            command, f'smart-drive bloat "{folder}" --root "{self.drive}" --older-than 3 --compress --apply'
+        )
+
 
 @unittest.skipUnless(unsupported_reason(HERE) is None, "needs macOS with APFS or Windows with NTFS")
 class TestCompressForReal(_RustDrive):

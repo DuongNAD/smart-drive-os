@@ -7,6 +7,11 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `bloat --clean` / `bloat --compress`: the command a preview prints for the real run keeps the folder, `--root`, `--kind`, `--min-mb` and `--older-than` of that preview. It was always `smart-drive bloat --clean --apply`, which deletes on the whole drive: after a preview of 11 Rust build folders (3.25 GB) it would have deleted 62 items (44.73 GB), `node_modules` and virtualenvs among them. It stands on a line of its own, and is left out when there is nothing to delete. `tests/test_bloat_scanner.py`, `tests/test_target_compress.py`.
+- `bloat`, `shield` and `gitignore audit` on macOS and Linux: a path with `$`, a backtick, `"` or `!` is quoted so that the shell does not change it in a printed command. `tests/test_bloat_scanner.py`.
+
 ## [1.8.0] - 2027-01-01
 
 Move or rename any folder with everything that points at it, and free the space of old build output without touching

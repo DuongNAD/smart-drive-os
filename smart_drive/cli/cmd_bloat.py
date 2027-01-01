@@ -8,6 +8,7 @@ import os
 import sys
 from typing import Any, Dict, List, Optional
 
+from smart_drive.cli.quoting import quoted_path
 from smart_drive.core.bloat_scanner import BLOAT_KINDS, BloatScanner, purge_bloat
 from smart_drive.core.fsinfo import cluster_size_text
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
@@ -25,7 +26,27 @@ def _fmt_size(num_bytes: int) -> str:
     return f"{num_bytes} B"
 
 
-def _print_compression(done: Dict[str, Any]) -> None:
+def _same_scope(args: argparse.Namespace, root: str, start_dir: Optional[str]) -> str:
+    """`smart-drive bloat` with the drive, the folder and the filters of this run, for the commands it prints.
+
+    They get copied as they stand, and one of them deletes for good: whatever narrowed the preview and is missing there
+    makes it delete more than the user has seen.
+    """
+    parts = ["smart-drive bloat"]
+    if start_dir:
+        parts.append(quoted_path(start_dir))
+    parts.append(f"--root {quoted_path(root)}")
+    if getattr(args, "kind", None):
+        parts.append("--kind " + ",".join(k.strip().lower() for k in str(args.kind).split(",") if k.strip()))
+    filters = {"--min-mb": getattr(args, "min_mb", None) or None, "--older-than": getattr(args, "older_than", None)}
+    for option, value in filters.items():
+        if value is not None:
+            text = str(value)
+            parts.append(f"{option} {text[:-2] if text.endswith('.0') else text}")
+    return " ".join(parts)
+
+
+def _print_compression(done: Dict[str, Any], command: str) -> None:
     for item in done["skipped"]:
         print(f"  kept       {item['rel_path']}: {item['detail']}")
     for item in done["items"]:
@@ -42,7 +63,8 @@ def _print_compression(done: Dict[str, Any]) -> None:
     if done["dry_run"]:
         print(f"[DRY RUN] Would compress {done['planned_count']} folder(s) that take {_fmt_size(done['planned_bytes'])}.")
         if done["planned_count"]:
-            print("Re-run with 'smart-drive bloat --compress --apply'. Nothing is deleted and cargo rebuilds nothing.")
+            print("To compress them (nothing is deleted and cargo rebuilds nothing), run:")
+            print(f"  {command} --compress --apply")
     else:
         print(f"Saved {_fmt_size(done['saved_bytes'])} in {done['compressed_count']} folder(s), failed {done['failed_count']}.")
 
@@ -107,7 +129,7 @@ def cmd_bloat(args: argparse.Namespace) -> int:
         if as_json:
             print(json.dumps(done, indent=2, ensure_ascii=False))
         else:
-            _print_compression(done)
+            _print_compression(done, _same_scope(args, root, start_dir))
         return 1 if done.get("failed_count") else 0
     report = scanner.scan()
 
@@ -181,7 +203,9 @@ def cmd_bloat(args: argparse.Namespace) -> int:
                 f"({_fmt_size(clean_result['reclaimable_physical_bytes'])}), "
                 f"skipping {clean_result['skipped_blocked']} blocked item(s)."
             )
-            print("Re-run with 'smart-drive bloat --clean --apply' to delete permanently.")
+            if clean_result["planned_count"]:
+                print("To delete them permanently, run:")
+                print(f"  {_same_scope(args, root, start_dir)} --clean --apply")
         else:
             print(
                 f"\nApplied: Deleted {clean_result['deleted_count']} item(s), "
@@ -190,7 +214,8 @@ def cmd_bloat(args: argparse.Namespace) -> int:
             )
             return 1 if clean_result["failed_count"] > 0 else 0
     elif summary["reclaimable_count"] > 0:
-        print("\nRun 'smart-drive bloat --clean' to preview safe deletion (--clean --apply to delete).")
+        print("\nTo preview what a cleanup would delete, run:")
+        print(f"  {_same_scope(args, root, start_dir)} --clean")
 
     return 0
 
