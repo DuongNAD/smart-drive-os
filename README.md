@@ -443,8 +443,16 @@ All commands run via `smart-drive <command>`, `python -m smart_drive <command>`,
 | `repos` | `[paths...]`, `--root <ssd>`, `--portable <path>`, `--max-depth <n>`, `--json` | Read-only report of git clones: duplicates in the same place (keep / remove / worktree suggestions) and sync state of SSD-vs-machine mirrors. |
 | `gitignore audit` | `[repo]`, `--root <path>`, `--all`, `--owner <name>`, `--keep <pat>`, `--json` | Audit repos for missing `.gitignore` patterns, tracked junk (`.agents`, pycache), and tracked personal learning data in public repos. |
 | `gitignore apply` | `<repo>`, `--yes`, `--untrack`, `--keep <pat>`, `--json` | Apply SmartDrive-managed `.gitignore` block for repo stack (dry-run default; `--yes` to apply; `--untrack` to remove matching files from git index). |
-| `index` | `--root <path>`, `--db <path>`, `--batch <n>` | Full SQLite FTS5 index creation (>15,000 files/sec). |
-| `update` | `[path]`, `--root <path>`, `--db <path>`, `--quiet`, `--json` | Fast $O(1)$ incremental search index synchronization (<2s). |
+| `index` | `--root <path>`, `--db <path>`, `--batch <n>`, `--exclude <folder>`, `--include <folder>` | Full SQLite FTS5 index creation (>15,000 files/sec). `--exclude` and `--include` are remembered for the drive, see below. |
+| `update` | `[path]`, `--root <path>`, `--db <path>`, `--exclude <folder>`, `--include <folder>`, `--quiet`, `--json` | Fast $O(1)$ incremental search index synchronization (<2s). |
+
+**Folders left out of the index.** System, game and the tool's own folders are left out by default. Add your own, for example on a machine full of worktrees and dependencies:
+
+```bash
+smart-drive update --exclude node_modules --exclude "*-wt" --exclude work/big-data --include Downloads
+```
+
+A name or a pattern counts at any depth, `/Backup` only at the drive root, and a path from the drive root means that one folder. The choice is kept in `.smart_drive/config.json` (`index_exclude`), where the last rule that matches decides, as in a `.gitignore`; asking for the opposite takes a rule away.
 
 </details>
 

@@ -78,6 +78,7 @@ from smart_drive.core.duplicates import DuplicateDetector
 from smart_drive.core.fsinfo import cluster_size_text, detect_filesystem, slack_cluster
 from smart_drive.core.root import DriveRootNotFound, resolve_drive_root
 from smart_drive.indexer.db import DatabaseManager
+from smart_drive.indexer.excludes import ExcludeRuleError, change_rules
 from smart_drive.indexer.manager import IndexManager
 from smart_drive.mcp.proxy import SmartDriveProxy
 
@@ -168,6 +169,9 @@ def cmd_index(args: argparse.Namespace) -> int:
     db_path = getattr(args, "db", None) or get_default_db_path(root)
     db_path = os.path.abspath(db_path)
 
+    if not _keep_exclude_options(root, args):
+        return 1
+
     print(f"Building FTS5 search index for: {root}")
     print(f"Database target: {db_path}")
 
@@ -179,6 +183,7 @@ def cmd_index(args: argparse.Namespace) -> int:
         stats = mgr.full_index(batch_size=getattr(args, "batch", 500) or 500)
     finally:
         db.close()
+    _print_exclude_rules(mgr)
     print(f"✓ Indexed {stats.indexed_files:,} files in {stats.elapsed_seconds:.2f}s ({stats.throughput_fps:,.1f} files/sec).")
     return 0
 
@@ -193,6 +198,9 @@ def cmd_update(args: argparse.Namespace) -> int:
         return 2
 
     target_dir: Optional[str] = getattr(args, "path", None)
+    if target_dir and (getattr(args, "exclude", None) or getattr(args, "include", None)):
+        sys.stderr.write("Error: --exclude and --include change the whole index; run them without a path\n")
+        return 2
     if target_dir:
         if os.path.isabs(target_dir):
             target_full = os.path.abspath(target_dir)
@@ -218,15 +226,24 @@ def cmd_update(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: Database file not found at '{db_path}'. Please run 'index' first.\n")
         return 1
 
+    if not _keep_exclude_options(root, args):
+        return 1
+
     db = DatabaseManager(db_path)
     try:
         mgr = IndexManager(db, root)
         inc = mgr.incremental_update(directory=target_full)
+        left_out = mgr.why_left_out(target_full) if target_full else None
     finally:
         db.close()
 
     if getattr(args, "quiet", False):
         return 0
+    if left_out is not None:
+        sys.stderr.write(
+            f"Note: '{target_dir}' is left out of the index by '{left_out}'; "
+            f"`smart-drive update --include \"{left_out}\"` changes that.\n"
+        )
 
     if getattr(args, "json", False):
         print(json.dumps(dataclasses.asdict(inc), indent=2))
@@ -237,7 +254,46 @@ def cmd_update(args: argparse.Namespace) -> int:
     print(f"  ~ Modified:  {inc.modified:,}")
     print(f"  - Deleted:   {inc.deleted:,}")
     print(f"  = Unchanged: {inc.unchanged:,}")
+    _print_exclude_rules(mgr)
     return 0
+
+
+def _print_exclude_rules(mgr: IndexManager) -> None:
+    """Says which folders this drive leaves out of the index besides the defaults."""
+    if mgr.excludes.rules:
+        print(f"  Left out besides the defaults (! = indexed after all): {', '.join(mgr.excludes.rules)}")
+
+
+def _add_exclude_options(parser: argparse.ArgumentParser) -> None:
+    """The options of `index` and `update` that choose which folders the index leaves out."""
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="FOLDER",
+        help="Leave a folder out of the index, now and in later runs: a name (node_modules), a pattern (*-wt) or a path "
+             "from the drive root. Repeatable",
+    )
+    parser.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        metavar="FOLDER",
+        help="Index a folder that --exclude or a default (such as Downloads) leaves out. Repeatable",
+    )
+
+
+def _keep_exclude_options(root: str, args: argparse.Namespace) -> bool:
+    """Remembers --exclude and --include for the drive. False, with the reason on stderr, when that failed."""
+    exclude, include = getattr(args, "exclude", None) or [], getattr(args, "include", None) or []
+    if not exclude and not include:
+        return True
+    try:
+        change_rules(root, exclude=exclude, include=include)
+    except (ExcludeRuleError, OSError) as err:
+        sys.stderr.write(f"Error: the folders to leave out were not changed: {err}\n")
+        return False
+    return True
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -394,12 +450,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_idx.add_argument("--root", help="Root directory of the SSD")
     p_idx.add_argument("--db", help="Path to SQLite index database file")
     p_idx.add_argument("--batch", type=int, default=500, help="Batch commit size (default: 500)")
+    _add_exclude_options(p_idx)
 
     # 12. update
     p_upd = subparsers.add_parser("update", help="Incremental mtime/size search index synchronization")
     p_upd.add_argument("path", nargs="?", default=None, help="Optional directory path within drive root to sync")
     p_upd.add_argument("--root", help="Root directory of the SSD")
     p_upd.add_argument("--db", help="Path to SQLite index database file")
+    _add_exclude_options(p_upd)
     p_upd.add_argument("--quiet", "-q", action="store_true", help="Suppress output on success (exit 0)")
     p_upd.add_argument("--json", action="store_true", help="Output update stats in JSON format")
 

@@ -18,13 +18,13 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set,
 
 from smart_drive.core.config import (
     APPLE_DOUBLE_PREFIX,
-    DEFAULT_EXCLUDE_DIRS,
     classify_file_entry,
     is_apple_double,
 )
 from smart_drive.core.exfat_compat import normalize_rel_path
 from smart_drive.core.sentinel import get_default_db_path
 from smart_drive.indexer.db import DatabaseManager
+from smart_drive.indexer.excludes import FolderExcludes, load_rules
 from smart_drive.indexer.learning import is_learning_file, parse_learning_file
 
 logger = logging.getLogger("smart_drive.indexer.manager")
@@ -67,16 +67,23 @@ class IndexManager:
         drive_root: str,
         exclude_dirs: Optional[Set[str]] = None,
     ) -> None:
+        """`exclude_dirs` replaces both the default folders left out and the drive's own rules (indexer/excludes.py)."""
         self.db = db_manager
         self.drive_root = os.path.abspath(drive_root)
-        self.exclude_dirs = (
-            {d.lower() for d in exclude_dirs}
-            if exclude_dirs is not None
-            else {d.lower() for d in DEFAULT_EXCLUDE_DIRS}
-        )
+        if exclude_dirs is None:
+            self.excludes = FolderExcludes(rules=load_rules(self.drive_root))
+        else:
+            self.excludes = FolderExcludes(names=exclude_dirs)
 
     def _normalize_rel_path(self, full_path: str) -> str:
         return normalize_rel_path(full_path, self.drive_root)
+
+    def why_left_out(self, path: str) -> Optional[str]:
+        """The rule or default folder name that keeps `path` out of the index, None when it is indexed."""
+        rel = self._normalize_rel_path(path)
+        if not os.path.isdir(path):  # a file is left out by the folders above it
+            rel = rel.rpartition("/")[0]
+        return self.excludes.why(rel)
 
     def _should_skip_file(self, name: str, path: Optional[str] = None) -> bool:
         """Skips AppleDouble and transient OS caches from search index.
@@ -117,7 +124,7 @@ class IndexManager:
                     for entry in entries:
                         try:
                             if entry.is_dir(follow_symlinks=False):
-                                if entry.name.lower() not in self.exclude_dirs:
+                                if self.excludes.why_rule(self._normalize_rel_path(entry.path)) is None:
                                     stack.append(entry.path)
                             elif entry.is_file(follow_symlinks=False):
                                 if self._should_skip_file(entry.name, entry.path):
@@ -205,7 +212,8 @@ class IndexManager:
         """Performs fast incremental synchronization comparing mtime and size.
 
         If directory is provided, restricts sync scope to that directory,
-        completing in < 50ms with O(1) memory.
+        completing in < 50ms with O(1) memory. A directory the index leaves out is taken out of it, as a full run
+        would do.
         """
         t0 = time.perf_counter()
         con = self.db.get_connection()
@@ -239,7 +247,7 @@ class IndexManager:
 
         if directory and rel_dir:
             prefix_glob = _glob_under(rel_dir)
-            if not os.path.exists(target_full):
+            if not os.path.exists(target_full) or self.why_left_out(target_full) is not None:
                 cur.execute("SELECT id FROM files WHERE path = ? OR path GLOB ?;", (rel_dir, prefix_glob))
                 to_delete_ids = [r[0] for r in cur.fetchall()]
                 if to_delete_ids:

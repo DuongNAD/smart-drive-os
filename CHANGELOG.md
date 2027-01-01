@@ -9,6 +9,7 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Added
 
+- `index` / `update`: `--exclude` leaves a folder out of the search index and `--include` brings back one that a default leaves out (such as `Downloads`). Both take a name (`node_modules`), a pattern (`*-wt`) or a path from the drive root, and are kept in `.smart_drive/config.json` (`index_exclude`), so later runs, the commands that move folders and `ssd_update_index` follow them. `tests/test_index_excludes.py`.
 - `ssd_bloat` (MCP): coding agents can free disk space without `du` and `rm -rf`. It previews the build output and dependency folders that can be rebuilt, over 50 MB and in projects idle for 14 days, and says why it keeps the others. `apply: true` deletes only the items named in `paths`, so an item that appeared after the preview the user saw is never deleted. `tests/test_mcp_bloat.py`.
 - `bloat --clean --apply`: the deleted folders leave the search index too.
 - `bloat`: each item says how long its project has been idle (`idle_days`, `last_activity`): the newest file of the tree, the files beside it, or the last commit or checkout, whichever is later. `--older-than DAYS` keeps the projects worked on since (`recent`), and `bloat <folder>` looks only below one folder, with the protections of the drive above it. `tests/test_bloat_scanner.py`.
@@ -20,6 +21,7 @@ All notable changes to SmartDrive-OS are written down here. The format follows
 
 ### Fixed
 
+- `update <folder>` / `ssd_update_index`: a folder the index leaves out is no longer added by updating it alone, only for the next full run to drop it. It is taken out, with a note that names the rule. `tests/test_index_excludes.py`.
 - `bloat`: a `node_modules`, `target` or virtualenv that another folder reaches through a link is kept (`shared`), also when that folder is a git worktree outside the one scanned. It was listed as reclaimable, and deleting it would have broken the other worktree. `tests/test_bloat_scanner.py`.
 - `bloat`: a linked worktree git cannot read, such as one made on Windows and seen from a Mac, is `not checked` (`is_dirty: null`). It was called clean, with the command to remove it, though it may hold uncommitted work. `tests/test_bloat_scanner.py`.
 - `stage` / `projects --organize` / `undo` / `organize`: an index that could not be updated after a move is a warning on stderr and `index_error` in `--json`. It failed in silence, and `search` went on listing the old places. `tests/test_workspace_sync.py`.

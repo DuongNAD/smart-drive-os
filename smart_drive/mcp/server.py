@@ -1368,7 +1368,14 @@ class SmartDriveMCPServer:
             # the sub-directory would treat every row outside it as deleted.
             mgr = IndexManager(db, self._ensure_root())
             inc = mgr.incremental_update(directory=target_root if target_dir else None)
-            return dataclasses.asdict(inc)
+            result = dataclasses.asdict(inc)
+            left_out = mgr.why_left_out(target_root) if target_dir else None
+            if left_out is not None:
+                result["note"] = (
+                    f"'{target_dir}' is left out of the index by '{left_out}', so ssd_search does not find it. "
+                    f"The user can change that with `smart-drive update --include \"{left_out}\"`."
+                )
+            return result
         finally:
             db.close()
 

@@ -442,8 +442,16 @@ Mọi lệnh chạy qua `smart-drive <lệnh>`, `python -m smart_drive <lệnh>`
 | `repos` | `[đd...]`, `--root <ssd>`, `--portable <đd>`, `--max-depth <n>`, `--json` | Báo cáo chỉ đọc về các clone git: bản trùng cùng nơi (giữ / xóa / chuyển thành worktree) và trạng thái đồng bộ bản SSD–máy tính. |
 | `gitignore audit` | `[repo]`, `--root <đd>`, `--all`, `--owner <tên>`, `--keep <mẫu>`, `--json` | Kiểm toán repo git tìm mẫu `.gitignore` thiếu, rác bị commit (`.agents`, pycache) và dữ liệu học tập cá nhân lộ trong repo công khai. |
 | `gitignore apply` | `<repo>`, `--yes`, `--untrack`, `--keep <mẫu>`, `--json` | Áp dụng khối `.gitignore` theo stack (mặc định dry-run; `--yes` ghi file; `--untrack` gỡ file rác khỏi chỉ mục git). |
-| `index` | `--root <đd>`, `--db <đd>`, `--batch <n>` | Lập chỉ mục toàn bộ ổ đĩa với SQLite FTS5 (>15.000 tệp/giây). |
-| `update` | `[đd]`, `--root <đd>`, `--db <đd>`, `--quiet`, `--json` | Đồng bộ chỉ mục tìm kiếm gia tăng siêu nhanh $O(1)$ (<2 giây). |
+| `index` | `--root <đd>`, `--db <đd>`, `--batch <n>`, `--exclude <thư mục>`, `--include <thư mục>` | Lập chỉ mục toàn bộ ổ đĩa với SQLite FTS5 (>15.000 tệp/giây). `--exclude` và `--include` được ghi nhớ cho ổ, xem bên dưới. |
+| `update` | `[đd]`, `--root <đd>`, `--db <đd>`, `--exclude <thư mục>`, `--include <thư mục>`, `--quiet`, `--json` | Đồng bộ chỉ mục tìm kiếm gia tăng siêu nhanh $O(1)$ (<2 giây). |
+
+**Thư mục không đưa vào chỉ mục.** Thư mục hệ thống, game và thư mục riêng của công cụ được bỏ qua sẵn. Có thể thêm thư mục của bạn, ví dụ trên máy có nhiều worktree và thư viện:
+
+```bash
+smart-drive update --exclude node_modules --exclude "*-wt" --exclude work/big-data --include Downloads
+```
+
+Tên hoặc mẫu áp dụng ở mọi cấp, `/Backup` chỉ tính ở gốc ổ, còn đường dẫn từ gốc ổ chỉ đúng một thư mục đó. Lựa chọn được lưu trong `.smart_drive/config.json` (`index_exclude`); quy tắc khớp sau cùng quyết định, như trong `.gitignore`, và yêu cầu ngược lại sẽ bỏ quy tắc cũ.
 
 </details>
 
