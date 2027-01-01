@@ -42,6 +42,24 @@ from smart_drive.indexer.manager import IndexManager
 WIP_LIMIT: int = 3
 
 
+def _sync_workspaces(root: str, moves: List[Tuple[str, str]]) -> Optional[Dict[str, Any]]:
+    """Updates the workspace files and ROADMAP_KANBAN.md after a move, and says on stderr what was not updated.
+
+    The folders have already moved, so a failure here does not fail the command: it returns None.
+    """
+    try:
+        report = WorkspaceSynchronizer(root).sync_all(moves)
+    except Exception as err:
+        sys.stderr.write(
+            "Warning: the folders moved, but the .code-workspace files and ROADMAP_KANBAN.md may still hold "
+            f"the old paths ({type(err).__name__}: {err})\n"
+        )
+        return None
+    for item in report["errors"]:
+        sys.stderr.write(f"Warning: {item['path']} was not updated and may still hold the old paths ({item['error']})\n")
+    return report
+
+
 def _resolve_dev_projects_dir(root: str) -> str:
     """Finds or resolves the 03_Development_Projects directory."""
     base = os.path.basename(os.path.normpath(root))
@@ -449,10 +467,7 @@ def cmd_projects(args: argparse.Namespace) -> int:
     ws_sync_report: Optional[Dict[str, Any]] = None
     if moved_moves:
         relinked = after_moves(root, moved_moves, tool="projects")
-        try:
-            ws_sync_report = WorkspaceSynchronizer(root).sync_all(moved_moves)
-        except Exception:
-            ws_sync_report = None
+        ws_sync_report = _sync_workspaces(root, moved_moves)
 
     # Update SQLite search index if database exists
     db_path = os.path.abspath(get_default_db_path(root))
@@ -601,10 +616,7 @@ def cmd_stage(args: argparse.Namespace) -> int:
             os.makedirs(target_zone_dir, exist_ok=True)
             _move(old_path, new_path)
             relinked = after_moves(root, [(old_path, new_path)], tool="stage")
-            try:
-                ws_sync_report = WorkspaceSynchronizer(root).sync_all([(old_path, new_path)])
-            except Exception:
-                ws_sync_report = None
+            ws_sync_report = _sync_workspaces(root, [(old_path, new_path)])
 
             # Update search index if DB exists
             db_path = os.path.abspath(get_default_db_path(root))

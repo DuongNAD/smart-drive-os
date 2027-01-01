@@ -16,6 +16,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from smart_drive.core.config import APPLE_DOUBLE_PREFIX
 
 PRUNE_DIRS = frozenset({
     ".git",
@@ -54,10 +55,20 @@ def _detect_newline(text: str) -> str:
     return "\r\n" if "\r\n" in text else "\n"
 
 
+def _is_workspace_name(name: str) -> bool:
+    """Whether a file name is a VS Code workspace, and not the `._*` sidecar macOS writes beside one on exFAT."""
+    return name.lower().endswith(".code-workspace") and not name.startswith(APPLE_DOUBLE_PREFIX)
+
+
 class WorkspaceSynchronizer:
-    """Synchronizes VS Code workspace files and Kanban roadmap references upon folder moves."""
+    """Synchronizes VS Code workspace files and Kanban roadmap references upon folder moves.
+
+    A file that cannot be read or written never stops the others: it is left as it is and listed in `errors`
+    as {"path", "error"}.
+    """
 
     def __init__(self, root: str) -> None:
+        self.errors: List[Dict[str, str]] = []
         self.root = os.path.abspath(root)
         base = os.path.basename(os.path.normpath(self.root))
         if base == "03_Development_Projects":
@@ -65,6 +76,10 @@ class WorkspaceSynchronizer:
         else:
             cand = os.path.join(self.root, "03_Development_Projects")
             self.dev_projects_dir = cand if os.path.isdir(cand) else cand
+
+    def _not_updated(self, path: str, error: Exception) -> None:
+        """Records a file that the moves could not be applied to."""
+        self.errors.append({"path": path, "error": str(error)})
 
     def _discover_workspace_files(self) -> List[str]:
         """Discovers all *.code-workspace files under 03_Development_Projects and root."""
@@ -81,7 +96,7 @@ class WorkspaceSynchronizer:
         if os.path.isdir(self.root) and self.root != self.dev_projects_dir:
             try:
                 for entry in os.scandir(self.root):
-                    if entry.is_file() and entry.name.lower().endswith(".code-workspace"):
+                    if entry.is_file() and _is_workspace_name(entry.name):
                         _add_if_new(entry.path)
             except (OSError, PermissionError):
                 pass
@@ -100,7 +115,7 @@ class WorkspaceSynchronizer:
                     continue
 
                 for f in files:
-                    if f.lower().endswith(".code-workspace"):
+                    if _is_workspace_name(f):
                         _add_if_new(os.path.join(root_dir, f))
 
         return sorted(found)
@@ -141,12 +156,9 @@ class WorkspaceSynchronizer:
             try:
                 with open(ws_path, "r", encoding="utf-8") as f:
                     orig_content = f.read()
-            except OSError:
-                continue
-
-            try:
                 data = json.loads(orig_content)
-            except json.JSONDecodeError:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+                self._not_updated(ws_path, err)
                 continue
 
             if not isinstance(data, dict) or "folders" not in data or not isinstance(data["folders"], list):
@@ -241,8 +253,8 @@ class WorkspaceSynchronizer:
                     with open(ws_path, "w", encoding="utf-8", newline="") as f_out:
                         f_out.write(dumped)
                     updated_workspaces.append(ws_path)
-                except OSError:
-                    pass
+                except OSError as err:
+                    self._not_updated(ws_path, err)
 
         return {
             "count": len(updated_workspaces),
@@ -278,7 +290,8 @@ class WorkspaceSynchronizer:
         try:
             with open(kanban_path, "r", encoding="utf-8") as f:
                 original_text = f.read()
-        except OSError:
+        except (OSError, UnicodeDecodeError) as err:
+            self._not_updated(kanban_path, err)
             return False
 
         content = original_text
@@ -344,13 +357,18 @@ class WorkspaceSynchronizer:
                 with open(kanban_path, "w", encoding="utf-8") as f_out:
                     f_out.write(content)
                 return True
-            except OSError:
+            except OSError as err:
+                self._not_updated(kanban_path, err)
                 return False
 
         return False
 
     def sync_all(self, moves: List[Tuple[str, str]]) -> Dict[str, Any]:
-        """Runs both sync_workspaces and sync_roadmap_kanban for the given moves."""
+        """Runs both sync_workspaces and sync_roadmap_kanban for the given moves.
+
+        `errors` in the result lists the files that could not be updated.
+        """
+        self.errors = []
         ws_res = self.sync_workspaces(moves)
         kanban_res = self.sync_roadmap_kanban(moves)
         return {
@@ -359,6 +377,7 @@ class WorkspaceSynchronizer:
             "updated_workspaces": ws_res.get("updated_workspaces", []),
             "updated_count": ws_res.get("updated_count", 0),
             "kanban_updated": kanban_res,
+            "errors": self.errors,
         }
 
 
